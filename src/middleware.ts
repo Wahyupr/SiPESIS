@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { redirectTo } from '@/lib/redirect';
 import { SESSION_COOKIE, verifySession } from '@/lib/auth/session-token';
 
 /**
@@ -23,10 +24,7 @@ export async function middleware(req: NextRequest) {
   if (pathname.startsWith('/api/')) {
     return NextResponse.json({ error: 'UNAUTHENTICATED' }, { status: 401 });
   }
-  const url = req.nextUrl.clone();
-  url.pathname = '/login';
-  url.search = '';
-  return NextResponse.redirect(url);
+  return redirectTo(req, '/login', 307);
 }
 
 export const config = {

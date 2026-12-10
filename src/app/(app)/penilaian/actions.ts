@@ -1,0 +1,173 @@
+'use server';
+
+import type { PoolClient } from 'pg';
+import { withTenant } from '@/lib/db';
+import { getSession } from '@/lib/auth/session';
+import { AuthzError, audit, requirePermission } from '@/lib/rbac/guard';
+import type { Permission } from '@/lib/rbac/types';
+import { need, runAction, str, uuid } from '@/lib/action-runner';
+import { KIND_LABEL, parseScore } from '@/lib/grades';
+import { lockReports } from '@/lib/report-data';
+
+const BASE = '/penilaian';
+
+/** Kelas+mapel dari formulir; hak dicek pada kelas+mapel itu (guru hanya yang diampu). */
+async function target(fd: FormData, permission: Permission) {
+  const classId = uuid(fd, 'classId'), subjectId = uuid(fd, 'subjectId');
+  const session = await getSession();
+  if (!session) throw new AuthzError('UNAUTHENTICATED');
+  const ctx = await requirePermission(permission, { schoolId: session.schoolId, classId, subjectId });
+  return { ctx, classId, subjectId };
+}
+
+/** Kunci kelas+mapel sampai transaksi selesai (simpan nilai vs finalisasi tidak saling balap), lalu tolak bila sudah final. */
+async function lockOpen(q: PoolClient, classId: string, subjectId: string) {
+  await q.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`grades:${classId}:${subjectId}`]);
+  const f = await q.query('SELECT 1 FROM grade_finalizations WHERE class_id = $1 AND subject_id = $2', [classId, subjectId]);
+  need(f.rowCount === 0, 'Nilai sudah final. Minta waka kurikulum membuka kunci.');
+}
+
+function plan(fd: FormData) {
+  const name = str(fd, 'name').replace(/\s+/g, ' ');
+  const kind = str(fd, 'kind');
+  const weight = parseScore(str(fd, 'weight'));
+  need(name.length >= 1 && name.length <= 80, 'Nama penilaian 1–80 karakter');
+  need(kind in KIND_LABEL, 'Pilih jenis penilaian');
+  need(weight != null && weight > 0, 'Bobot harus angka lebih dari 0 sampai 100');
+  return { name, kind, weight };
+}
+
+export async function createAssessment(fd: FormData) {
+  await runAction(fd, BASE, async () => {
+    const { ctx, classId, subjectId } = await target(fd, 'assessment_plan:write');
+    const p = plan(fd);
+    const id = await withTenant(ctx.schoolId, async (q) => {
+      await lockOpen(q, classId, subjectId);
+      return (await q.query<{ id: string }>(
+        `INSERT INTO assessments (school_id, class_id, subject_id, name, kind, weight, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [ctx.schoolId, classId, subjectId, p.name, p.kind, p.weight, ctx.userId])).rows[0].id;
+    });
+    await audit(ctx, 'grade.assessment_created', 'assessment', id, { classId, subjectId, ...p });
+    return 'Kolom penilaian ditambahkan';
+  });
+}
+
+export async function updateAssessment(fd: FormData) {
+  await runAction(fd, BASE, async () => {
+    const { ctx, classId, subjectId } = await target(fd, 'assessment_plan:write');
+    const id = uuid(fd, 'assessmentId');
+    const p = plan(fd);
+    await withTenant(ctx.schoolId, async (q) => {
+      await lockOpen(q, classId, subjectId);
+      // class_id/subject_id ikut di WHERE: id penilaian kelas lain tidak bisa diubah lewat kelas yang diampu.
+      const r = await q.query(
+        'UPDATE assessments SET name = $4, kind = $5, weight = $6 WHERE id = $1 AND class_id = $2 AND subject_id = $3',
+        [id, classId, subjectId, p.name, p.kind, p.weight]);
+      need(r.rowCount, 'Kolom penilaian tidak ditemukan');
+    });
+    await audit(ctx, 'grade.assessment_updated', 'assessment', id, p);
+    return 'Kolom penilaian disimpan';
+  });
+}
+
+export async function deleteAssessment(fd: FormData) {
+  await runAction(fd, BASE, async () => {
+    const { ctx, classId, subjectId } = await target(fd, 'assessment_plan:write');
+    const id = uuid(fd, 'assessmentId');
+    await withTenant(ctx.schoolId, async (q) => {
+      await lockOpen(q, classId, subjectId);
+      const g = await q.query('SELECT 1 FROM grades WHERE assessment_id = $1 LIMIT 1', [id]);
+      need(g.rowCount === 0, 'Kolom ini sudah berisi nilai. Kosongkan nilainya dulu bila memang ingin menghapus.');
+      const r = await q.query('DELETE FROM assessments WHERE id = $1 AND class_id = $2 AND subject_id = $3', [id, classId, subjectId]);
+      need(r.rowCount, 'Kolom penilaian tidak ditemukan');
+    });
+    await audit(ctx, 'grade.assessment_deleted', 'assessment', id, { classId, subjectId });
+    return 'Kolom penilaian dihapus';
+  });
+}
+
+/** Simpan seluruh tabel nilai. Sel bernama g:<assessmentId>:<studentId>; kosong = hapus nilai. Hanya sel yang berubah ditulis. */
+export async function saveGrades(fd: FormData) {
+  await runAction(fd, BASE, async () => {
+    const { ctx, classId, subjectId } = await target(fd, 'grade:write');
+    const cells = new Map<string, number | null>();
+    for (const [k, raw] of fd.entries()) {
+      if (!k.startsWith('g:') || typeof raw !== 'string') continue;
+      const v = parseScore(raw);
+      need(v !== undefined, `Nilai "${raw.slice(0, 12)}" tidak valid. Isi angka 0–100, paling banyak 2 desimal.`);
+      cells.set(k.slice(2), v as number | null);
+    }
+
+    const r = await withTenant(ctx.schoolId, async (q) => {
+      await lockOpen(q, classId, subjectId);
+      // Pasangan sah = penilaian kelas+mapel ini × anggota kelas. Sel lain (rekayasa/basi) diabaikan.
+      const known = (await q.query<{ a: string; s: string; v: number | null }>(
+        `SELECT a.id AS a, m.student_id AS s, g.value::float8 AS v
+           FROM assessments a JOIN class_members m ON m.class_id = a.class_id
+           LEFT JOIN grades g ON g.assessment_id = a.id AND g.student_id = m.student_id
+          WHERE a.class_id = $1 AND a.subject_id = $2`, [classId, subjectId])).rows;
+      const up = { a: [] as string[], s: [] as string[], v: [] as number[] };
+      const del = { a: [] as string[], s: [] as string[] };
+      for (const k of known) {
+        const key = `${k.a}:${k.s}`;
+        if (!cells.has(key)) continue;
+        const v = cells.get(key)!;
+        if (v === k.v) continue;
+        if (v === null) { del.a.push(k.a); del.s.push(k.s); }
+        else { up.a.push(k.a); up.s.push(k.s); up.v.push(v); }
+      }
+      if (up.a.length) await q.query(
+        `INSERT INTO grades (school_id, assessment_id, student_id, value, updated_by)
+         SELECT $1, t.a, t.s, t.v, $2 FROM unnest($3::uuid[], $4::uuid[], $5::numeric[]) AS t(a, s, v)
+         ON CONFLICT (assessment_id, student_id) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by`,
+        [ctx.schoolId, ctx.userId, up.a, up.s, up.v]);
+      if (del.a.length) await q.query(
+        `DELETE FROM grades g USING unnest($1::uuid[], $2::uuid[]) AS t(a, s) WHERE g.assessment_id = t.a AND g.student_id = t.s`,
+        [del.a, del.s]);
+      return { changed: up.a.length, cleared: del.a.length };
+    });
+    if (r.changed + r.cleared === 0) return 'Tidak ada perubahan';
+    await audit(ctx, 'grade.saved', 'class', classId, { subjectId, ...r });
+    return `${r.changed + r.cleared} nilai disimpan`;
+  });
+}
+
+export async function finalizeGrades(fd: FormData) {
+  await runAction(fd, BASE, async () => {
+    const { ctx, classId, subjectId } = await target(fd, 'grade:finalize');
+    need(str(fd, 'confirm') === '1', 'Centang konfirmasi dulu');
+    await withTenant(ctx.schoolId, async (q) => {
+      await lockOpen(q, classId, subjectId);
+      const s = (await q.query<{ a: number; empty: number }>(
+        `SELECT (SELECT count(*)::int FROM assessments WHERE class_id = $1 AND subject_id = $2) AS a,
+                (SELECT count(*)::int FROM assessments a JOIN class_members m ON m.class_id = a.class_id
+                   LEFT JOIN grades g ON g.assessment_id = a.id AND g.student_id = m.student_id
+                  WHERE a.class_id = $1 AND a.subject_id = $2 AND g.id IS NULL) AS empty`, [classId, subjectId])).rows[0];
+      need(s.a > 0, 'Belum ada kolom penilaian');
+      need(s.empty === 0, `Masih ada ${s.empty} nilai kosong. Lengkapi dulu sebelum finalisasi.`);
+      await q.query(
+        'INSERT INTO grade_finalizations (school_id, class_id, subject_id, finalized_by) VALUES ($1, $2, $3, $4)',
+        [ctx.schoolId, classId, subjectId, ctx.userId]);
+    });
+    await audit(ctx, 'grade.finalized', 'class', classId, { subjectId });
+    return 'Nilai difinalkan dan dikunci';
+  });
+}
+
+export async function unlockGrades(fd: FormData) {
+  await runAction(fd, BASE, async () => {
+    const { ctx, classId, subjectId } = await target(fd, 'grade:unlock');
+    const reason = str(fd, 'reason').replace(/\s+/g, ' ');
+    need(reason.length >= 5 && reason.length <= 300, 'Tulis alasan membuka kunci (5–300 karakter)');
+    await withTenant(ctx.schoolId, async (q) => {
+      await lockReports(q, classId);
+      const rep = await q.query(`SELECT 1 FROM reports WHERE class_id = $1 AND status <> 'draft' LIMIT 1`, [classId]);
+      need(rep.rowCount === 0, 'Rapor kelas ini sudah diajukan. Minta kepala sekolah mengembalikan rapor dulu.');
+      const r = await q.query('DELETE FROM grade_finalizations WHERE class_id = $1 AND subject_id = $2', [classId, subjectId]);
+      need(r.rowCount, 'Nilai ini belum final');
+    });
+    await audit(ctx, 'grade.unlock', 'class', classId, { subjectId, reason });
+    return 'Kunci nilai dibuka. Guru dapat mengubah nilai lagi.';
+  });
+}

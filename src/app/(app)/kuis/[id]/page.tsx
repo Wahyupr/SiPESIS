@@ -5,7 +5,7 @@ import { guardPage } from '@/lib/rbac/guard';
 import { isUuid } from '@/lib/action-runner';
 import { MAX_QUESTIONS } from '@/lib/quiz';
 import { Flash } from '@/components/flash';
-import { addQuestion, deleteQuestion, startSession } from '../actions';
+import { addQuestion, deleteQuestion } from '../actions';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
@@ -22,9 +22,7 @@ export default async function KuisDetailPage({ params, searchParams }: {
     if (!quiz) return null;
     const questions = (await q.query<{ id: string; position: number; body: string; options: string[]; correct_index: number; time_limit: number }>(
       'SELECT id, position, body, options, correct_index, time_limit FROM quiz_questions WHERE quiz_id = $1 ORDER BY position', [id])).rows;
-    const live = (await q.query<{ id: string }>(
-      `SELECT id FROM quiz_sessions WHERE quiz_id = $1 AND host_id = $2 AND status <> 'ended' ORDER BY created_at DESC LIMIT 1`, [id, ctx.userId])).rows[0];
-    return { quiz, questions, liveId: live?.id ?? null };
+    return { quiz, questions };
   });
   if (!d) notFound();
   const totalSec = d.questions.reduce((s, x) => s + x.time_limit, 0);
@@ -40,13 +38,12 @@ export default async function KuisDetailPage({ params, searchParams }: {
         </p>
       </div>
 
-      <form action={startSession} className="startbar">
-        <input type="hidden" name="quizId" value={d.quiz.id} />
-        {d.liveId
-          ? <><span>Kuis ini sedang berjalan.</span><button className="btn primary" type="submit">Lanjutkan sesi</button></>
-          : <><span>{d.questions.length === 0 ? 'Tambahkan minimal satu soal untuk mulai.' : 'Siap? Siswa akan melihat PIN di layar Anda.'}</span>
-              <button className="btn primary" type="submit" disabled={d.questions.length === 0}>Mulai kuis</button></>}
-      </form>
+      <div className="startbar">
+        {d.questions.length === 0
+          ? <><span>Tambahkan minimal satu soal untuk mulai.</span><button className="btn primary" disabled>Main bareng</button></>
+          : <><span>Tampilkan di proyektor, lalu jawab bareng satu kelas. Tanpa HP, tanpa PIN.</span>
+              <Link href={`/kuis/${d.quiz.id}/main`} className="btn primary">Main bareng 🎮</Link></>}
+      </div>
 
       <section aria-labelledby="rundown">
         <h2 id="rundown" className="sectionhead">Rundown soal</h2>
@@ -69,14 +66,14 @@ export default async function KuisDetailPage({ params, searchParams }: {
               <form action={deleteQuestion}>
                 <input type="hidden" name="quizId" value={d.quiz.id} />
                 <input type="hidden" name="questionId" value={x.id} />
-                <button className="btn small ghost" type="submit" aria-label={`Hapus soal ${i + 1}`} disabled={!!d.liveId}>Hapus</button>
+                <button className="btn small ghost" type="submit" aria-label={`Hapus soal ${i + 1}`}>Hapus</button>
               </form>
             </li>
           ))}
         </ol>
       </section>
 
-      {!d.liveId && d.questions.length < MAX_QUESTIONS && (
+      {d.questions.length < MAX_QUESTIONS && (
         <form action={addQuestion} className="card">
           <h2>Tambah soal</h2>
           <input type="hidden" name="quizId" value={d.quiz.id} />

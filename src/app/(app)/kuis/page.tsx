@@ -9,11 +9,9 @@ export default async function KuisPage({ searchParams }: { searchParams: Promise
   const { ok, err } = await searchParams;
 
   const quizzes = await withTenant(ctx.schoolId, async (q) => (await q.query<{
-    id: string; title: string; soal: number; created_at: Date; live_id: string | null;
+    id: string; title: string; soal: number; created_at: Date;
   }>(`SELECT z.id, z.title, z.created_at,
-             (SELECT count(*)::int FROM quiz_questions x WHERE x.quiz_id = z.id) AS soal,
-             (SELECT s.id FROM quiz_sessions s WHERE s.quiz_id = z.id AND s.status <> 'ended' AND s.host_id = $1
-               ORDER BY s.created_at DESC LIMIT 1) AS live_id
+             (SELECT count(*)::int FROM quiz_questions x WHERE x.quiz_id = z.id) AS soal
         FROM quizzes z WHERE z.owner_id = $1 ORDER BY z.created_at DESC`, [ctx.userId])).rows);
 
   const fmt = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
@@ -23,7 +21,7 @@ export default async function KuisPage({ searchParams }: { searchParams: Promise
       <header className="pagehead">
         <h1>Kuis kelas</h1>
         <p className="lede" style={{ marginBottom: 0 }}>
-          Kuis seru satu kelas bareng-bareng. Siswa ikut dari HP dengan PIN, tanpa login. Hasilnya tidak masuk nilai.
+          Kuis seru satu kelas bareng-bareng di satu layar (proyektor), tanpa HP dan tanpa PIN. Hasilnya tidak masuk nilai.
         </p>
       </header>
       <Flash ok={ok} err={err} />
@@ -36,19 +34,16 @@ export default async function KuisPage({ searchParams }: { searchParams: Promise
             {quizzes.length === 0 && <tr><td colSpan={4} className="muted">Belum ada kuis. Buat yang pertama di bawah.</td></tr>}
             {quizzes.map((z) => (
               <tr key={z.id}>
-                <td><Link href={`/kuis/${z.id}`}><strong>{z.title}</strong></Link>
-                  {z.live_id && <> <span className="pill warn">Sedang berjalan</span></>}</td>
+                <td><Link href={`/kuis/${z.id}`}><strong>{z.title}</strong></Link></td>
                 <td data-label="Soal">{z.soal}</td>
                 <td data-label="Dibuat" className="muted">{fmt.format(z.created_at)}</td>
                 <td className="actions">
-                  {z.live_id && <Link href={`/kuis/live/${z.live_id}`} className="btn small primary">Lanjutkan</Link>}
+                  {z.soal > 0 && <Link href={`/kuis/${z.id}/main`} className="btn small primary">Main bareng</Link>}
                   <Link href={`/kuis/${z.id}`} className="btn small">Buka</Link>
-                  {!z.live_id && (
-                    <form action={deleteQuiz}>
-                      <input type="hidden" name="quizId" value={z.id} />
-                      <button className="btn small danger" type="submit" aria-label={`Hapus kuis ${z.title}`}>Hapus</button>
-                    </form>
-                  )}
+                  <form action={deleteQuiz}>
+                    <input type="hidden" name="quizId" value={z.id} />
+                    <button className="btn small danger" type="submit" aria-label={`Hapus kuis ${z.title}`}>Hapus</button>
+                  </form>
                 </td>
               </tr>
             ))}

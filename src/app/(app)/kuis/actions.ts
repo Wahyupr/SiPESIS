@@ -5,7 +5,7 @@ import type { PoolClient } from 'pg';
 import { withTenant } from '@/lib/db';
 import { requireSchoolPermission } from '@/lib/rbac/guard';
 import { need, runAction, str, uuid } from '@/lib/action-runner';
-import { MAX_QUESTIONS, randomPin } from '@/lib/quiz';
+import { MAX_QUESTIONS } from '@/lib/quiz';
 
 const BASE = '/kuis';
 const perm = () => requireSchoolPermission('quiz:manage');
@@ -14,10 +14,6 @@ const perm = () => requireSchoolPermission('quiz:manage');
 async function ownQuiz(q: PoolClient, quizId: string, userId: string) {
   const r = await q.query('SELECT 1 FROM quizzes WHERE id = $1 AND owner_id = $2', [quizId, userId]);
   need(r.rowCount, 'Kuis tidak ditemukan');
-}
-async function notRunning(q: PoolClient, quizId: string) {
-  const r = await q.query(`SELECT 1 FROM quiz_sessions WHERE quiz_id = $1 AND status <> 'ended' LIMIT 1`, [quizId]);
-  need(r.rowCount === 0, 'Kuis ini sedang berjalan. Akhiri sesinya dulu sebelum mengubah soal.');
 }
 
 export async function createQuiz(fd: FormData) {
@@ -38,7 +34,6 @@ export async function deleteQuiz(fd: FormData) {
     const quizId = uuid(fd, 'quizId');
     await withTenant(ctx.schoolId, async (q) => {
       await ownQuiz(q, quizId, ctx.userId);
-      await notRunning(q, quizId);
       await q.query('DELETE FROM quizzes WHERE id = $1', [quizId]);
     });
     return 'Kuis dihapus';
@@ -66,7 +61,6 @@ export async function addQuestion(fd: FormData) {
 
     await withTenant(ctx.schoolId, async (q) => {
       await ownQuiz(q, quizId, ctx.userId);
-      await notRunning(q, quizId);
       const cur = (await q.query<{ n: number; p: number }>(
         'SELECT count(*)::int AS n, coalesce(max(position), 0)::int AS p FROM quiz_questions WHERE quiz_id = $1', [quizId])).rows[0];
       need(cur.n < MAX_QUESTIONS, `Maksimal ${MAX_QUESTIONS} soal per kuis`);
@@ -86,45 +80,9 @@ export async function deleteQuestion(fd: FormData) {
     const questionId = uuid(fd, 'questionId');
     await withTenant(ctx.schoolId, async (q) => {
       await ownQuiz(q, quizId, ctx.userId);
-      await notRunning(q, quizId);
       const r = await q.query('DELETE FROM quiz_questions WHERE id = $1 AND quiz_id = $2', [questionId, quizId]);
       need(r.rowCount, 'Soal tidak ditemukan');
     });
     return 'Soal dihapus';
-  });
-}
-
-/** Mulai sesi baru, atau lanjutkan sesi yang masih berjalan untuk kuis ini. */
-export async function startSession(fd: FormData) {
-  const raw = str(fd, 'quizId');
-  await runAction(fd, /^[0-9a-f-]{36}$/i.test(raw) ? `${BASE}/${raw}` : BASE, async () => {
-    const ctx = await perm();
-    const quizId = uuid(fd, 'quizId');
-    let sessionId: string | null = null;
-
-    const existing = await withTenant(ctx.schoolId, async (q) => {
-      await ownQuiz(q, quizId, ctx.userId);
-      const n = (await q.query<{ n: number }>('SELECT count(*)::int AS n FROM quiz_questions WHERE quiz_id = $1', [quizId])).rows[0].n;
-      need(n >= 1, 'Tambahkan minimal satu soal dulu');
-      const s = await q.query<{ id: string }>(
-        `SELECT id FROM quiz_sessions WHERE quiz_id = $1 AND host_id = $2 AND status <> 'ended' ORDER BY created_at DESC LIMIT 1`,
-        [quizId, ctx.userId]);
-      return s.rows[0]?.id ?? null;
-    });
-    sessionId = existing;
-
-    // PIN acak 6 angka; bentrok dengan sesi aktif lain -> coba lagi (tiap percobaan transaksi sendiri).
-    for (let i = 0; i < 8 && !sessionId; i++) {
-      try {
-        sessionId = await withTenant(ctx.schoolId, async (q) =>
-          (await q.query<{ id: string }>(
-            'INSERT INTO quiz_sessions (school_id, quiz_id, host_id, pin) VALUES ($1, $2, $3, $4) RETURNING id',
-            [ctx.schoolId, quizId, ctx.userId, randomPin()])).rows[0].id);
-      } catch (e) {
-        if ((e as { code?: string })?.code !== '23505') throw e;
-      }
-    }
-    need(sessionId, 'Gagal membuat PIN. Coba lagi.');
-    redirect(`${BASE}/live/${sessionId}`);
   });
 }

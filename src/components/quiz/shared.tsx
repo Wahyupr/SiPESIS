@@ -9,31 +9,8 @@ export const OPT = [
   { letter: 'D', shape: '■' },
 ] as const;
 
-/** Polling ringan: kuis kelas kecil, jadi lebih sederhana dan tahan banting daripada koneksi persisten. */
-export function usePoll<T>(url: string, intervalMs: number, onUnauthorized?: () => void) {
-  const [data, setData] = useState<T | null>(null);
-  const [offline, setOffline] = useState(false);
-  const cb = useRef(onUnauthorized);
-  cb.current = onUnauthorized;
-  useEffect(() => {
-    let stop = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      try {
-        const r = await fetch(url, { cache: 'no-store' });
-        if (r.status === 401 || r.status === 404) { cb.current?.(); return; }
-        if (r.ok) { if (!stop) { setData(await r.json()); setOffline(false); } } else if (!stop) setOffline(true);
-      } catch { if (!stop) setOffline(true); }
-      if (!stop) timer = setTimeout(tick, intervalMs);
-    };
-    tick();
-    return () => { stop = true; clearTimeout(timer); };
-  }, [url, intervalMs]);
-  return { data, setData, offline };
-}
-
 /**
- * Sisa waktu lokal, disinkronkan dari remainingMs server tiap data baru (tanpa bergantung jam perangkat).
+ * Sisa waktu hitung mundur; tenggat diset ulang tiap resetKey berganti.
  * Tenggat dihitung saat render agar tidak ada satu frame "waktu habis" palsu sebelum efek berjalan.
  */
 export function useCountdown(remainingMs: number | null | undefined, resetKey: string) {

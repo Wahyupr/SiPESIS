@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 
-// Di balik reverse proxy req.url berisi host internal (mis. localhost:3000), jadi pakai URL publik bila diset.
-export const redirectTo = (req: Request, path: string, status = 303) =>
-  NextResponse.redirect(new URL(path, process.env.NEXT_PUBLIC_APP_URL || req.url), status);
+// Location relatif: browser memakai domain yang sedang dibuka. req.url tidak dipakai karena di balik
+// reverse proxy isinya host internal (http://localhost:3000), yang membuat redirect setelah login gagal.
+export const redirectTo = (_req: Request, path: string, status = 303) =>
+  new NextResponse(null, { status, headers: { Location: path } });

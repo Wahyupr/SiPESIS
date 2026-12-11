@@ -1,21 +1,12 @@
-import { Fredoka } from 'next/font/google';
-
-// Huruf bulat yang ramah anak, hanya untuk judul di halaman masuk/MFA/gabung kuis.
-const fun = Fredoka({ subsets: ['latin'], weight: ['500', '600'], variable: '--font-fun' });
+import { ChalkFilter, Logo, PaperPlane, Pencil, Star, d } from '@/components/doodles';
 
 /** Kerangka halaman masuk/MFA/gabung kuis: papan tulis beranimasi di kiri, kertas bergaris dengan formulir di kanan. */
 export function AuthShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className={`auth ${fun.variable}`}>
+    <div className="auth">
       <aside className="auth-aside">
         <div className="auth-brand">
-          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" focusable="false">
-            <rect x="1" y="1" width="26" height="26" rx="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            <line x1="8" y1="1" x2="8" y2="27" stroke="#c7d2fe" strokeWidth="1.5" />
-            <line x1="12" y1="10" x2="23" y2="10" stroke="currentColor" strokeWidth="1.5" />
-            <line x1="12" y1="15" x2="23" y2="15" stroke="currentColor" strokeWidth="1.5" />
-            <line x1="12" y1="20" x2="19" y2="20" stroke="currentColor" strokeWidth="1.5" />
-          </svg>
+          <Logo />
           <span>Sistem Penilaian Siswa</span>
         </div>
         <BoardScene />
@@ -33,18 +24,12 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
 }
 
 const TRAIL = 'M-30 250 C 60 190, 110 110, 200 140 S 290 250, 330 180 S 370 50, 440 30';
-const d = (s: number) => ({ '--d': `${s}s` }) as React.CSSProperties;
 
 /** Coretan kapur tergambar berurutan, pesawat kertas terbang, stiker alat tulis melayang. Hiasan saja. */
 function BoardScene() {
   return (
     <svg className="auth-scene" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">
-      <defs>
-        <filter id="chalk" x="-5%" y="-5%" width="110%" height="110%">
-          <feTurbulence type="fractalNoise" baseFrequency="1.2" numOctaves="1" seed="3" />
-          <feDisplacementMap in="SourceGraphic" scale="1.6" />
-        </filter>
-      </defs>
+      <ChalkFilter />
 
       {/* coretan kapur */}
       <g filter="url(#chalk)">
@@ -68,27 +53,10 @@ function BoardScene() {
         <path style={d(0.6)} d="M120 20 h6 M123 17 v6" />
       </g>
 
-      {/* jejak dan pesawat kertas */}
-      <path className="trail" d={TRAIL} />
-      <g className="plane">
-        <g transform="translate(-14 0)">
-          <path d="M0 -10 L28 0 L0 10 L6 0 Z" fill="#fff" />
-          <path d="M6 0 L28 0 L9 5 Z" fill="#c7d2fe" />
-        </g>
-        <animateMotion dur="9s" repeatCount="indefinite" rotate="auto" path={TRAIL} keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines=".45 0 .55 1" />
-      </g>
+      <PaperPlane path={TRAIL} />
 
       {/* stiker alat sekolah */}
-      <g transform="translate(300 225) rotate(-32)">
-        <g className="bob" style={d(0)}>
-          <rect x="-52" y="-8" width="12" height="16" rx="3" fill="#ff8fa3" stroke="#16133d" strokeWidth="2" />
-          <rect x="-41" y="-8" width="7" height="16" fill="#cfd4de" stroke="#16133d" strokeWidth="2" />
-          <rect x="-34" y="-8" width="58" height="16" fill="#ffc93c" stroke="#16133d" strokeWidth="2" />
-          <path d="M-34 -2.5 h58" stroke="#e0a51e" strokeWidth="2" />
-          <path d="M24 -8 L42 0 L24 8 Z" fill="#f6d9ae" stroke="#16133d" strokeWidth="2" strokeLinejoin="round" />
-          <path d="M36 -2.7 L42 0 L36 2.7 Z" fill="#16133d" />
-        </g>
-      </g>
+      <Pencil transform="translate(300 225) rotate(-32)" />
       <g transform="translate(205 262) rotate(-8)">
         <g className="bob" style={d(0.8)}>
           <rect x="-28" y="-19" width="56" height="38" rx="4" fill="#ff6b6b" stroke="#16133d" strokeWidth="2" />
@@ -105,12 +73,7 @@ function BoardScene() {
           <path d="M-20 -8 h5 M-20 2 h5 M-20 12 h5" stroke="#16133d" strokeWidth="2" />
         </g>
       </g>
-      <g transform="translate(262 100)">
-        <g className="spin" style={d(0.4)}>
-          <path d="M0 -15 L4.4 -5.5 L14.5 -4.6 L6.8 2.2 L9.1 12.2 L0 6.9 L-9.1 12.2 L-6.8 2.2 L-14.5 -4.6 L-4.4 -5.5 Z"
-                fill="#ffc93c" stroke="#16133d" strokeWidth="2" strokeLinejoin="round" />
-        </g>
-      </g>
+      <Star transform="translate(262 100)" delay={0.4} />
     </svg>
   );
 }

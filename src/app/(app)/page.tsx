@@ -61,7 +61,7 @@ export default async function Home() {
     <>
       <header className="pagehead">
         <p className="eyebrow">{today}</p>
-        <h1>{greeting()}, {firstName}</h1>
+        <h1>{greeting()}, {firstName} <span className="wave" aria-hidden="true">👋</span></h1>
         <p className="lede">{schoolName}</p>
         <div className="roles">{ctx.roles.map((r) => <span key={r.key} className="pill">{ROLE_LABEL[r.key] ?? r.key}</span>)}</div>
       </header>

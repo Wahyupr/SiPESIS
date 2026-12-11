@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { redirectTo } from '@/lib/redirect';
 import { SESSION_COOKIE, verifySession } from '@/lib/auth/session-token';
 
 /**
@@ -24,7 +23,8 @@ export async function middleware(req: NextRequest) {
   if (pathname.startsWith('/api/')) {
     return NextResponse.json({ error: 'UNAUTHENTICATED' }, { status: 401 });
   }
-  return redirectTo(req, '/login', 307);
+  // Middleware wajib URL absolut; Next sendiri mengubah redirect sehost menjadi path relatif.
+  return NextResponse.redirect(new URL('/login', req.url), 307);
 }
 
 export const config = {

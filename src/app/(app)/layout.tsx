@@ -6,6 +6,7 @@ import { AuthzProvider } from '@/components/authz';
 import { NavLinks } from '@/components/nav-links';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { MenuButton } from '@/components/mobile-nav';
+import { Logo, SidebarDoodle } from '@/components/doodles';
 import { DEMO_ACCOUNTS, devBypassEnabled } from '@/lib/auth/dev-bypass';
 
 const initials = (name: string) =>
@@ -25,13 +26,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="shell">
         <aside id="sidebar" className="sidebar">
           <div className="brand">
-            <svg width="32" height="32" viewBox="0 0 28 28" aria-hidden="true" focusable="false">
-              <rect width="28" height="28" rx="7" fill="#5750f1" />
-              <line x1="9" y1="5" x2="9" y2="23" stroke="#c7d2fe" strokeWidth="1.5" />
-              <line x1="12.5" y1="10" x2="21" y2="10" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
-              <line x1="12.5" y1="14.5" x2="21" y2="14.5" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
-              <line x1="12.5" y1="19" x2="18" y2="19" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
+            <Logo size={30} />
             <span>Penilaian Siswa</span>
           </div>
           <nav aria-label="Menu utama" className="nav">
@@ -45,6 +40,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               );
             })}
           </nav>
+          <SidebarDoodle />
+          <div className="auth-ledge" aria-hidden="true"><i /><i /><i /></div>
         </aside>
 
         <div className="main">

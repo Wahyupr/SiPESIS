@@ -482,6 +482,7 @@ input[type='file']::file-selector-button { margin-right: 10px; padding: 4px 10px
 .btn.big { min-height: 60px; padding: 0 32px; font-size: 22px; border-radius: 16px; }
 .count-num { font-size: clamp(120px, 26vw, 280px); font-weight: 800; line-height: 1; color: var(--accent); animation: count-pop .8s both; }
 .stage { overflow-x: clip; } /* opsi yang membesar & teks yang memantul tidak boleh memunculkan scrollbar */
+.stage:fullscreen { background: var(--bg); padding: clamp(16px, 3vw, 40px); overflow-y: auto; }
 .cheer { margin: 0; text-align: center; font-size: clamp(28px, 4.5vw, 48px); font-weight: 800; animation: opt-in .5s .15s cubic-bezier(.34, 1.56, .64, 1) both; }
 .cheer b { color: var(--accent); }
 [data-theme='dark'] .count-num, [data-theme='dark'] .cheer b { color: var(--accent-ink); }

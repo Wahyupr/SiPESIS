@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { OPT, TimerBar, useCountdown } from './shared';
 
 export interface PlayQuestion { body: string; options: string[]; correctIndex: number; timeLimit: number }
@@ -19,8 +19,21 @@ export function ClassPlay({ quizId, title, questions }: { quizId: string; title:
   const q = questions[i];
   const left = useCountdown(phase === 'question' ? q.timeLimit * 1000 : null, String(run));
 
+  // Layar penuh pada panggung saja: menu & sidebar aplikasi tidak ikut tampil. Esc keluar (bawaan browser).
+  const stage = useRef<HTMLDivElement>(null);
+  const [canFull, setCanFull] = useState(false); // iPhone Safari tidak mendukung Fullscreen API
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    setCanFull(!!document.fullscreenEnabled);
+    const sync = () => setFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  const enterFull = () => { if (document.fullscreenEnabled && !document.fullscreenElement) stage.current?.requestFullscreen().catch(() => {}); };
+  const toggleFull = () => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : enterFull());
+
   const ask = (n: number) => { setI(n); setRun((r) => r + 1); setPhase('question'); };
-  const start = () => { setCount(3); setPhase('ready'); };
+  const start = () => { enterFull(); setCount(3); setPhase('ready'); };
   const next = () => (i + 1 < questions.length ? ask(i + 1) : setPhase('end'));
 
   // Hitung mundur 3-2-1-Ayo! sebelum soal pertama.
@@ -33,10 +46,13 @@ export function ClassPlay({ quizId, title, questions }: { quizId: string; title:
   useEffect(() => { if (phase === 'question' && left <= 0) setPhase('reveal'); }, [phase, left]);
 
   return (
-    <div className="live stage">
+    <div className="live stage" ref={stage}>
       <div className="live-head">
         <Link href={`/kuis/${quizId}`} className="muted">← {title}</Link>
-        {(phase === 'question' || phase === 'reveal') && <span className="pill">Soal {i + 1} dari {questions.length}</span>}
+        <div className="row" style={{ alignItems: 'center' }}>
+          {(phase === 'question' || phase === 'reveal') && <span className="pill">Soal {i + 1} dari {questions.length}</span>}
+          {canFull && <button className="btn" onClick={toggleFull}>{full ? 'Keluar layar penuh' : 'Layar penuh ⛶'}</button>}
+        </div>
       </div>
 
       {phase === 'intro' && (

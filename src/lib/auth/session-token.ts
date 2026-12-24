@@ -9,6 +9,8 @@ export interface Session {
   /** Sekolah aktif. User multi-sekolah memilih; hak dihitung per sekolah. */
   schoolId: string;
   mfaVerified: boolean;
+  /** users.session_version saat token dibuat; token dengan versi lama ditolak getSession(). */
+  version: number;
 }
 
 function secretKey(): Uint8Array {
@@ -18,7 +20,7 @@ function secretKey(): Uint8Array {
 }
 
 export async function signSession(s: Session): Promise<string> {
-  return new SignJWT({ sid: s.schoolId, mfa: s.mfaVerified })
+  return new SignJWT({ sid: s.schoolId, mfa: s.mfaVerified, ver: s.version })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(s.userId)
     .setIssuedAt()
@@ -31,7 +33,8 @@ export async function verifySession(token: string | undefined): Promise<Session 
   try {
     const { payload } = await jwtVerify(token, secretKey(), { algorithms: ['HS256'] });
     if (!payload.sub || typeof payload.sid !== 'string') return null;
-    return { userId: payload.sub, schoolId: payload.sid, mfaVerified: payload.mfa === true };
+    // Token dari sebelum ada versi dianggap versi 1 (nilai bawaan kolomnya).
+    return { userId: payload.sub, schoolId: payload.sid, mfaVerified: payload.mfa === true, version: typeof payload.ver === 'number' ? payload.ver : 1 };
   } catch {
     return null;
   }

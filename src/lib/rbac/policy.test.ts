@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { can, listFilter } from './policy.ts';
+import { can, listFilter, navFor } from './policy.ts';
 import type { AuthzContext, Grant } from './types.ts';
 
 const S = 'school-1';
@@ -69,4 +69,13 @@ test('tanpa hak -> ditolak; listFilter membatasi', () => {
     kind: 'restricted', teaching: ['VIIIB:MTK'], classIds: [], extracurricularIds: [], studentIds: [],
   });
   assert.deepEqual(listFilter(ctx([{ permission: 'grade:read', scope: 'all' }]), 'grade:read'), { kind: 'all' });
+});
+
+test('menu nilai: guru mengisi, operator meninjau, siswa tidak melihatnya', () => {
+  const nav = [{ href: '/penilaian', label: 'Input nilai', icon: 'edit', permission: 'grade:read', group: 'Penilaian' }] as const;
+  const labels = (g: Grant[]) => navFor(ctx(g), [...nav]).map((n) => n.label);
+  assert.deepEqual(labels([{ permission: 'grade:read', scope: 'assigned_teaching' }, { permission: 'grade:write', scope: 'assigned_teaching' }]), ['Input nilai']);
+  assert.deepEqual(labels([{ permission: 'grade:read', scope: 'all' }]), ['Nilai siswa']);
+  assert.deepEqual(labels([{ permission: 'grade:read', scope: 'own' }]), []);
+  assert.deepEqual(labels([]), []);
 });

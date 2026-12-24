@@ -1,10 +1,15 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { initials } from '@/lib/initials';
 import { withTenant } from '@/lib/db';
 import { guardPage } from '@/lib/rbac/guard';
 import { isUuid } from '@/lib/action-runner';
+import { ActionForm } from '@/components/action-form';
 import { Flash } from '@/components/flash';
+import { Icon } from '@/components/icon';
 import { CheckAll } from '@/components/check-all';
+import { PickButton } from '@/components/pick-button';
+import { PendingButton } from '@/components/pending-button';
 import { PAGE_SIZE, Pager, SearchForm, cleanTerm, pageNum, urlWith } from '@/components/list-tools';
 import { addMember, removeMember } from '../../actions';
 
@@ -23,8 +28,9 @@ export default async function KelasDetailPage({ params, searchParams }: {
   const cari = cleanTerm(sp.cari), pc = pageNum(sp.pc);     // calon anggota
 
   const d = await withTenant(ctx.schoolId, async (q) => {
-    const cls = (await q.query<{ id: string; name: string; grade_level: number; academic_year_id: string; label: string; semester: number }>(
-      `SELECT c.id, c.name, c.grade_level, c.academic_year_id, y.label, y.semester
+    const cls = (await q.query<{ id: string; name: string; grade_level: number; academic_year_id: string; label: string; semester: number; wali: string | null }>(
+      `SELECT c.id, c.name, c.grade_level, c.academic_year_id, y.label, y.semester,
+              (SELECT u.full_name FROM homeroom_assignments h JOIN users u ON u.id = h.user_id WHERE h.class_id = c.id) AS wali
          FROM classes c JOIN academic_years y ON y.id = c.academic_year_id WHERE c.id = $1`, [id])).rows[0];
     if (!cls) return null;
     const mWhere = `FROM class_members m JOIN students s ON s.id = m.student_id WHERE m.class_id = $1 AND ${MATCH('s', 2)}`;
@@ -53,10 +59,10 @@ export default async function KelasDetailPage({ params, searchParams }: {
   return (
     <>
       <Flash ok={sp.ok} err={sp.err} />
-      <div>
-        <Link href={`/admin/data/kelas?tahun=${d.cls.academic_year_id}`} className="muted">← Semua kelas</Link>
-        <h2 style={{ fontSize: 22, marginTop: 6 }}>Kelas {d.cls.name}</h2>
-        <p className="muted" style={{ margin: 0 }}>Tingkat {d.cls.grade_level} · {d.cls.label} semester {d.cls.semester} · {d.count} siswa</p>
+      <div className="subhead">
+        <Link href={`/admin/data/kelas?tahun=${d.cls.academic_year_id}`} className="backlink"><Icon name="back" size={16} />Semua kelas</Link>
+        <h2>Kelas {d.cls.name}</h2>
+        <p>Tingkat {d.cls.grade_level}, {d.cls.label} semester {d.cls.semester}. {d.cls.wali ? `Wali: ${d.cls.wali}.` : 'Belum ada wali.'}</p>
       </div>
 
       <div className="split">
@@ -70,19 +76,20 @@ export default async function KelasDetailPage({ params, searchParams }: {
             <table className="table">
               <thead><tr><th>Nama</th><th>NISN</th><th></th></tr></thead>
               <tbody>
-                {d.members.length === 0 && <tr><td colSpan={3} className="muted">{term ? 'Tidak ada anggota yang cocok.' : 'Belum ada siswa di kelas ini. Pilih dari daftar di samping.'}</td></tr>}
+                {d.members.length === 0 && <tr><td colSpan={3} className="emptycell">{term ? 'Tidak ada anggota yang cocok.' : 'Belum ada siswa di kelas ini. Pilih dari daftar di samping.'}</td></tr>}
                 {d.members.map((m) => (
                   <tr key={m.id}>
-                    <td>{m.full_name}</td>
+                    <td><span className="person"><span className="avatar" aria-hidden="true">{initials(m.full_name)}</span><strong>{m.full_name}</strong></span></td>
                     <td data-label="NISN" className="muted">{m.nisn ?? '—'}</td>
                     <td className="actions">
                       {m.nilai === 0 && (
-                        <form action={removeMember}>
+                        <ActionForm action={removeMember}>
                           <input type="hidden" name="classId" value={d.cls.id} />
                           <input type="hidden" name="studentId" value={m.id} />
                           <input type="hidden" name="back" value={back} />
-                          <button className="btn small danger" type="submit" aria-label={`Keluarkan ${m.full_name} dari kelas`}>Keluarkan</button>
-                        </form>
+                          <PendingButton className="btn small ghost danger" pendingText="Mengeluarkan…" aria-label={`Keluarkan ${m.full_name} dari kelas`}
+                                         confirm={`Keluarkan ${m.full_name} dari kelas ${d.cls.name}?`}>Keluarkan</PendingButton>
+                        </ActionForm>
                       )}
                     </td>
                   </tr>
@@ -99,14 +106,14 @@ export default async function KelasDetailPage({ params, searchParams }: {
             <SearchForm q={cari} name="cari" placeholder="Cari siswa tanpa kelas" keep={{ q: term, p: page > 1 ? String(page) : undefined }}
                         resetHref={urlWith(base, { q: term, p: page })} />
           </div>
-          <p className="muted" style={{ margin: 0 }}>Hanya siswa yang belum punya kelas di {d.cls.label} semester {d.cls.semester}. Centang lalu klik Masukkan.</p>
+          <p className="muted">Hanya siswa yang belum punya kelas di {d.cls.label} semester {d.cls.semester}. Centang satu atau banyak sekaligus.</p>
           {d.free.length === 0 ? (
             <p className="emptynote">{cari ? 'Tidak ada siswa yang cocok.' : <>Semua siswa sudah punya kelas. Tambahkan siswa baru di <Link href="/admin/data/siswa">halaman Siswa</Link>.</>}</p>
           ) : (
-            <form action={addMember} className="stack">
+            <ActionForm action={addMember} className="stack">
               <input type="hidden" name="classId" value={d.cls.id} />
               <input type="hidden" name="back" value={back} />
-              <ul className="picklist">
+              <ul className="picklist tall">
                 <li className="pickall"><label><CheckAll name="studentId" label="Pilih semua di halaman ini" /> Pilih semua di halaman ini</label></li>
                 {d.free.map((s) => (
                   <li key={s.id}>
@@ -118,8 +125,8 @@ export default async function KelasDetailPage({ params, searchParams }: {
                   </li>
                 ))}
               </ul>
-              <div><button className="btn primary" type="submit">Masukkan ke {d.cls.name}</button></div>
-            </form>
+              <PickButton name="studentId" action={`Masukkan ke ${d.cls.name}`} pendingText="Memasukkan…" />
+            </ActionForm>
           )}
           <Pager total={d.fTotal} page={pc} href={(n) => urlWith(base, { ...state, pc: n })} />
         </section>

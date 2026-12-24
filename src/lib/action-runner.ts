@@ -1,7 +1,7 @@
 import 'server-only';
-import { redirect } from 'next/navigation';
+import { RedirectType, redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { AuthzError } from '@/lib/rbac/guard';
+import { AuthzError, GATE } from '@/lib/rbac/guard';
 
 /** Kesalahan input yang aman ditampilkan ke pengguna. */
 export class UserError extends Error {}
@@ -22,11 +22,11 @@ export function onUnique(e: unknown, msg: string): never {
   throw e;
 }
 
-// Hanya jalur internal /admin/data/..., /kuis/..., /penilaian/..., /bank-soal, /rapor/..., /ekskul/... yang boleh jadi tujuan kembali (mencegah open redirect).
-const SAFE_BACK = /^\/(admin\/data|kuis|penilaian|bank-soal|rapor|ekskul)(\/[a-z0-9-]+)*(\?[A-Za-z0-9=&_%.+-]*)?$/;
+// Hanya jalur internal ini yang boleh jadi tujuan kembali (mencegah open redirect).
+const SAFE_BACK = /^\/(admin\/data|admin\/pengguna|kuis|penilaian|bank-soal|rapor|ekskul)(\/[a-z0-9-]+)*(\?[A-Za-z0-9=&_%.+-]*)?$/;
 
 /**
- * Menjalankan aksi formulir. Kegagalan input -> pesan di halaman; kegagalan hak -> /forbidden, /login, atau /mfa.
+ * Menjalankan aksi formulir. Kegagalan input -> pesan di halaman; kegagalan hak -> halaman di GATE.
  * Tujuan kembali diambil dari field tersembunyi `back` (divalidasi) agar filter halaman tidak hilang.
  */
 export async function runAction(fd: FormData, fallback: string, fn: () => Promise<string>): Promise<never> {
@@ -37,16 +37,18 @@ export async function runAction(fd: FormData, fallback: string, fn: () => Promis
     flash = `ok=${encodeURIComponent(await fn())}`;
   } catch (e) {
     if (e instanceof UserError) flash = `err=${encodeURIComponent(e.message)}`;
-    else if (e instanceof AuthzError) redirect(e.code === 'UNAUTHENTICATED' ? '/login' : e.code === 'MFA_REQUIRED' ? '/mfa' : '/forbidden');
+    else if (e instanceof AuthzError) redirect(GATE[e.code]);
     else throw e;
   }
   const [path, query] = target.split('?');
   revalidatePath('/admin/data', 'layout');
+  revalidatePath('/admin/pengguna');
   revalidatePath('/kuis', 'layout');
   revalidatePath('/penilaian', 'layout');
   revalidatePath('/bank-soal');
   revalidatePath('/rapor', 'layout');
   revalidatePath('/ekskul', 'layout');
   revalidatePath('/');
-  redirect(`${path}?${[query, flash].filter(Boolean).join('&')}`);
+  // replace: menyimpan berkali-kali tidak menumpuk riwayat, jadi tombol mundur browser langsung ke halaman sebelumnya.
+  redirect(`${path}?${[query, flash].filter(Boolean).join('&')}`, RedirectType.replace);
 }

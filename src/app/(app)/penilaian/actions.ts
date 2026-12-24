@@ -1,12 +1,14 @@
 'use server';
 
+import { redirect } from 'next/navigation';
 import type { PoolClient } from 'pg';
 import { withTenant } from '@/lib/db';
 import { getSession } from '@/lib/auth/session';
-import { AuthzError, audit, requirePermission } from '@/lib/rbac/guard';
+import { AuthzError, GATE, audit, requirePermission } from '@/lib/rbac/guard';
 import type { Permission } from '@/lib/rbac/types';
 import { need, runAction, str, uuid } from '@/lib/action-runner';
-import { KIND_LABEL, parseScore } from '@/lib/grades';
+import { readGradeSheet } from '@/lib/excel';
+import { KIND_LABEL, parseScore, type GradeFile } from '@/lib/grades';
 import { lockReports } from '@/lib/report-data';
 
 const BASE = '/penilaian';
@@ -131,6 +133,14 @@ export async function saveGrades(fd: FormData) {
     await audit(ctx, 'grade.saved', 'class', classId, { subjectId, ...r });
     return `${r.changed + r.cleared} nilai disimpan`;
   });
+}
+
+/** Membaca file nilai untuk ditampilkan di tabel. Tidak menyimpan apa pun: guru memeriksanya dulu, lalu saveGrades. null = file tidak dikenal. */
+export async function readGradeFile(fd: FormData): Promise<GradeFile | null> {
+  try { await target(fd, 'grade:write'); }
+  catch (e) { if (e instanceof AuthzError) redirect(GATE[e.code]); throw e; }
+  const file = fd.get('file');
+  return file instanceof File ? readGradeSheet(await file.arrayBuffer()).catch(() => null) : null;
 }
 
 export async function finalizeGrades(fd: FormData) {

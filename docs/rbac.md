@@ -102,8 +102,9 @@ Nilai yang sudah final tidak bisa diubah oleh pemiliknya; hanya `grade:unlock` (
 
 ## Alur 4 — Orang tua & siswa
 
-- Orang tua login via OTP WhatsApp. Hak `child` hanya berlaku untuk anak di `guardianships` yang **sudah ada `consented_at`** (persetujuan UU PDP). Tanpa persetujuan, tidak ada data yang terlihat.
+- Orang tua dan siswa login dengan email + kata sandi. Hak `child` hanya berlaku untuk anak di `guardianships` yang **sudah ada `consented_at`** (persetujuan UU PDP). Tanpa persetujuan, tidak ada data yang terlihat.
 - Siswa memakai scope `own` lewat `students.user_id`.
+- Operator menghubungkannya di Data master → Siswa: ikon akun per siswa, atau **Akun sekelas** (unduh daftar Excel satu kelas, isi email, unggah). Aturannya ada di `src/lib/accounts.ts`: akun orang tua boleh dipakai beberapa anak dan boleh milik guru, akun siswa hanya untuk satu siswa, akun sekolah lain ditolak. Persetujuan dicatat operator; melepas akun langsung menghentikan aksesnya.
 
 ## Memakai di kode
 
@@ -123,22 +124,24 @@ can(ctx, 'report:approve')
 | Lapis | Berkas | Tugas |
 | --- | --- | --- |
 | Gerbang Edge | `src/middleware.ts` | Hanya memastikan ada sesi valid (JWT HS256, cookie httpOnly). Tidak mengakses DB. |
-| Sesi | `src/lib/auth/session*.ts`, `src/app/api/auth/*` | Login (bcrypt, pembatas laju, anti-enumerasi), MFA TOTP, pindah sekolah, logout |
+| Sesi | `src/lib/auth/session*.ts`, `src/app/api/auth/*`, `src/app/ganti-sandi` | Login (bcrypt, pembatas laju, anti-enumerasi), MFA TOTP, pindah sekolah, logout. Kata sandi buatan operator (akun baru atau reset) menandai `users.must_change_password` (migrasi 011): `getAuthz` menolak semua halaman dan aksi sampai pemiliknya membuat yang baru di `/ganti-sandi`, sesudah MFA |
 | Otorisasi | `src/lib/rbac/{policy,loader,guard}.ts` | `can`, `listFilter`, cache Redis 60 dtk, `guardPage`, `requirePermission` |
 | Halaman | `src/app/(app)/**` | Setiap halaman memanggil `guardPage(permission, resource?)`; menu disaring dari `NAV` |
-| Admin | `src/app/(app)/admin/pengguna` | Beri/cabut peran, buat pengguna, penugasan mengajar, wali kelas |
-| Data master | `src/app/(app)/admin/data/**` | Tahun ajaran, mapel, kelas (+anggota, pilih banyak sekaligus), siswa (+impor Excel dari template `/admin/data/siswa/template`, atau tempel teks), kenaikan kelas per kelas ke tahun ajaran berikutnya (`/admin/data/kenaikan`, tinggal kelas dicentang, aman diulang). Daftar punya pencarian, filter, dan halaman (20 baris). Hak `master_data:manage`; data yang sudah terpakai (nilai, anggota, penilaian) tidak bisa dihapus. Semua aksi lewat `src/lib/action-runner.ts` dan tercatat di audit (`master.*`) |
+| Admin | `src/app/(app)/admin/pengguna` | Beri/cabut peran, buat pengguna, penugasan mengajar, wali kelas. Kelola akun (`user:manage`): nonaktifkan/aktifkan, reset kata sandi, reset MFA; ditolak untuk akun sendiri, admin platform, dan akun yang juga dipakai sekolah lain. Audit `user.*` |
+| Pengaturan | `src/app/(app)/akun` | Semua peran memilih tema tampilan (cookie `tema`, berlaku per browser, termasuk halaman masuk) dan mengganti kata sandinya sendiri (kata sandi lama wajib; perangkat lain dikeluarkan) |
+| Data master | `src/app/(app)/admin/data/**` | Tahun ajaran, mapel, kelas (+anggota, pilih banyak sekaligus), siswa (+impor Excel dari template `/admin/data/siswa/template`, atau tempel teks; +akun siswa dan orang tua, butuh `user:manage` dan `role:manage`, daftar Excel `/admin/data/siswa/akun?kelas=…`, audit `student.*`), kenaikan kelas per kelas ke tahun ajaran berikutnya (`/admin/data/kenaikan`, tujuan bisa berbeda per siswa: penjurusan ke beberapa kelas atau tinggal kelas, kelas baru dibuat sekaligus, nama yang tinggal kelas dicatat di audit, aman diulang; lulus = tingkat 9 untuk SMP/MTs, 12 untuk SMA/MA/SMK). Daftar punya pencarian, filter, dan halaman (20 baris). Hak `master_data:manage`; siswa, mapel, dan kelas bisa diubah namanya (audit mencatat nilai lama dan baru); data yang sudah terpakai (nilai, anggota, penilaian) tidak bisa dihapus. Semua aksi lewat `src/lib/action-runner.ts` dan tercatat di audit (`master.*`) |
 | Kuis kelas (main bareng) | `src/app/(app)/kuis/**`, `src/components/quiz/**` | Guru (`quiz:manage`) membuat kuis lalu memutarnya di satu layar (proyektor) di `/kuis/[id]/main`; satu kelas menjawab bersama, tanpa HP, PIN, atau akun siswa. Soal (termasuk kunci) hanya dikirim ke browser pemilik kuis; permainan berjalan di browser tanpa sesi atau polling. Tabel `quiz_sessions`/`quiz_players`/`quiz_answers` dan fungsi `quiz_find_session`/`quiz_player_ctx` dari migrasi 006 tidak dipakai lagi |
-| Input nilai | `src/app/(app)/penilaian/**`, `src/lib/grades.ts` | Rencana penilaian (kolom: nama, jenis, bobot; `assessment_plan:write`), tabel nilai siswa × kolom (`grade:write`, simpan sekaligus, hanya sel yang berubah ditulis, sel kosong = hapus), finalisasi (`grade:finalize`, wajib lengkap + konfirmasi) dan buka kunci (`grade:unlock`, alasan wajib, audit `grade.unlock`). Simpan nilai/kolom dan finalisasi memakai `pg_advisory_xact_lock` per kelas+mapel agar tidak saling balap. Kolom yang sudah berisi nilai tidak bisa dihapus |
+| Input nilai | `src/app/(app)/penilaian/**`, `src/lib/grades.ts` | Rencana penilaian (kolom: nama, jenis, bobot; `assessment_plan:write`), tabel nilai siswa × kolom (`grade:write`, simpan sekaligus, hanya sel yang berubah ditulis, sel kosong = hapus), isi dari Excel (unduh `/penilaian/<kelas>/<mapel>/excel`, atau tempel kolom dari file sendiri; isinya masuk ke tabel di layar untuk diperiksa dan baru tersimpan lewat Simpan nilai; sel kosong di file dilewati), finalisasi (`grade:finalize`, wajib lengkap + konfirmasi) dan buka kunci (`grade:unlock`, alasan wajib, audit `grade.unlock`). Simpan nilai/kolom dan finalisasi memakai `pg_advisory_xact_lock` per kelas+mapel agar tidak saling balap. Kolom yang sudah berisi nilai tidak bisa dihapus |
 | Bank soal | `src/app/(app)/bank-soal/**`, `src/lib/{questions,ai}.ts`, migrasi 007 | Soal pilihan ganda (2–5 pilihan) atau esai per mapel + tingkat kelas, ditulis manual atau dibuat AI (`AI_BASE_URL`/`AI_API_KEY`/`AI_MODEL`, format Anthropic Messages API; yang dikirim hanya mapel, kelas, jenis, jumlah, topik). Keluaran AI divalidasi (`cleanGenerated`) dan diberi lencana AI. Hak `quiz:manage`; semua guru melihat, hanya pembuat yang menghapus; pembuatan AI dibatasi 20×/jam per guru (butuh Redis) |
 | Rapor | `src/app/(app)/rapor/**`, `src/lib/{report,report-data}.ts` | Nilai akhir per mapel = rata-rata berbobot semua kolom, dibulatkan (.5 ke atas). Deskripsi capaian otomatis dari kolom formatif/sumatif tertinggi ("Menunjukkan penguasaan yang baik dalam …") dan terendah ("Perlu peningkatan dalam …"), jadi nama kolom sebaiknya nama materi. Halaman kelas berisi status mapel + leger. Alur per kelas: ajukan (`report:submit`, wajib semua mapel final dan tanpa nilai kosong) → setujui (`report:approve`) → terbit (`report:export`, baru terlihat siswa/orang tua) ; kepsek bisa mengembalikan ke draf dengan alasan. Selama rapor diajukan/disetujui/terbit, buka kunci nilai ditolak (kunci advisori per kelas mencegah balapan). Cetak lewat dialog cetak browser (`/rapor/<kelas>/cetak` satu siswa per halaman); rapor yang belum disetujui bertanda DRAF. Audit `report.*`. Wali kelas mengisi ketidakhadiran (sakit/izin/tanpa keterangan, rekap hari per semester) dan catatan wali kelas di halaman rapor kelas (`attendance:write` + `homeroom_note:write`, kolom di `reports`, migrasi 008); terkunci setelah diajukan |
 | Ekstrakurikuler | `src/app/(app)/ekskul/**`, `admin/data/ekskul`, migrasi 008 | Operator mengisi daftar ekskul (Data master) dan menugaskan pembina (Pengguna & peran, peran Pembina Ekskul wajib). Pembina (`extracurricular:write`, scope ekskul binaan) menambah anggota dari siswa yang berkelas di tahun ajaran aktif, lalu mengisi predikat (Sangat Baik/Baik/Cukup/Kurang) + keterangan. Nilai ekskul siswa yang rapornya sudah diajukan terkunci. Ekskul yang punya anggota atau pembina tidak bisa dihapus. Audit `ekskul.*` |
 | UI klien | `src/components/authz.tsx` | `<Can>` / `useCan()` hanya untuk menyembunyikan elemen |
+| Tampilan | `src/app/globals.css`, `src/app/tema/*.css`, `src/lib/skins.ts`, `src/components/{action-form,pending-button,modal,motion}.tsx` | `globals.css` = dasar dan tema bawaan "Kertas ujian"; warna terang dan gelap ada di bagian token paling atas. Tema lain (`ijazah`, `gunung`, `papan`) hanya menimpanya di layar, jadi hasil cetak sama di semua tema; cara menambah tema ada di `src/lib/skins.ts`. Formulir aksi memakai `<ActionForm>` + `<PendingButton>`: bulatan terarsir selama diproses, lalu ✓ atau ✕; `confirm` untuk bertanya dulu. Komponen klien menerima aksi server sebagai prop, jangan mengimpornya dari `actions.ts`. Jangan menambah `loading.tsx` selama masih di Next 15.5 (alasannya di `src/app/(app)/layout.tsx`) |
 
 Aturan yang dipaksakan di kode:
 
 - Server Action bisa dipanggil siapa pun yang tahu ID action-nya, jadi **setiap action memanggil `requireSchoolPermission`**; menyembunyikan form tidak cukup.
-- Pencabutan peran ditolak bila itu peran terakhir pengguna atau pengguna mencabut perannya sendiri.
+- Pencabutan peran ditolak bila itu peran terakhir pengguna (kecuali ia masih punya peran di sekolah lain) atau pengguna mencabut perannya sendiri.
 - Penugasan hanya bisa menunjuk kelas/mapel sekolah aktif (dipaksa RLS) dan hanya untuk pengguna ber-peran sesuai.
 - Redis hanya cache. Bila Redis mati, otorisasi tetap berjalan dari Postgres (tanpa cache, tanpa pembatas laju).
 
@@ -149,13 +152,40 @@ cp .env.example .env            # isi SESSION_SECRET (>= 32 karakter)
 docker compose up -d            # Postgres + Redis
 npm install
 npm run db:migrate              # migrasi 001, 003 + seed RBAC (idempotent)
-npm run db:seed-dev             # data demo: 9 kelas, 14 mapel, 14 guru, ±270 siswa; kata sandi Password123!
+npm run db:seed-dev             # data demo + skenario uji semua fitur (lihat di bawah); kata sandi Password123!
 npm run dev
 npm test                        # tes policy
 ```
 
-Akun demo: `operator@`, `waka@`, `kepsek@` (wajib MFA), `guru@`, `wali@`, `ortu@` + `demo.id`.
-Pertama kali, akun wajib-MFA diarahkan ke `/mfa` untuk mendaftarkan kunci TOTP.
+Tanpa Docker: `npm run dev:demo` (Postgres tertanam di `.pglite/`, login dilewati, ganti peran lewat "Lihat sebagai"). Untuk melihat halaman masuk, setel `DEV_AUTH_BYPASS=0` dulu.
+Mulai dari nol: hentikan server, hapus folder `.pglite`, jalankan lagi.
+
+### Data uji
+
+Skenario dibuat sekali per database (penanda `demo.scenario_seeded` di `audit_logs`), jadi hasil uji coba tidak tertimpa saat seed diulang.
+`db:seed-dev` membaca `.env.local`: pastikan isinya bukan database produksi.
+
+| Akun (`@demo.id`) | Untuk menguji |
+| --- | --- |
+| `operator`, `waka`, `kepsek` | Data master, buka kunci nilai, persetujuan rapor. Wajib MFA: login pertama diarahkan ke `/mfa` untuk mendaftarkan kunci TOTP |
+| `guru` | Matematika VIII B (lengkap, siap difinalkan) dan VIII C (ada nilai kosong, finalisasi ditolak); 3 kuis, satu tanpa soal |
+| `wali` | Wali VIII B + guru IPA/Fikih |
+| `bk`, `pembina` | Kuis dan bank soal; pembina juga Pramuka (dinilai semua) dan PMR (sebagian belum) |
+| `siswa` | Citra (VIII B): rapor semester lalu sudah terbit |
+| `ortu` / `ortu2` | Dua anak dengan rapor terbit / belum memberi persetujuan, jadi tidak melihat apa pun |
+| `guru01`–`guru12` | Guru mapel; `guru01`–`guru07` juga wali kelas, `guru12` juga pembina Futsal |
+| `duasekolah` | Guru di dua sekolah (MTs + SMA): pindah sekolah dan isolasi data |
+| `nonaktif`, `pengganti` | Login ditolak: akun nonaktif, masa peran habis |
+
+| Kelas 2026/2027 smt 1 | Keadaan |
+| --- | --- |
+| VII A / VII B / VII C | Rapor terbit / disetujui (siap terbit) / diajukan (menunggu kepsek) |
+| VIII A, IX A | Semua mapel final, rapor masih draf |
+| VIII B | Tinggal Matematika yang belum final. Urutan uji: `guru` finalkan → `wali` ajukan → `kepsek` setujui → `operator` terbitkan → `ortu` melihat |
+| VIII C, IX B | Nilai belum lengkap |
+| IX C | Kosong, untuk uji dari nol |
+
+Tahun 2025/2026 semester 2 berisi rapor terbit; 2026/2027 semester 2 dan 2027/2028 kosong sebagai tujuan kenaikan kelas. 15 siswa ber-NISN dan 1 siswa tanpa NISN belum punya kelas.
 
 ### Supabase
 
@@ -180,7 +210,7 @@ Akun Operator pertama (belum ada akun sama sekali setelah migrasi):
 npm run db:create-admin      # interaktif; kata sandi min. 12 karakter, diketik tersembunyi
 ```
 
-Skrip membuat sekolah (atau memakai yang bernama sama) dan satu akun Operator. Login pertama akan meminta pendaftaran MFA. Akun lain dibuat dari halaman **Pengguna & peran**.
+Skrip membuat sekolah (jenjang SMP, MTS, SMA, MA, atau SMK; SMK butuh migrasi 010) atau memakai yang bernama sama tanpa mengubah jenjangnya, lalu satu akun Operator. Login pertama akan meminta pendaftaran MFA. Akun lain dibuat dari halaman **Pengguna & peran**.
 
 Setelah migrasi, jalankan **Security Advisor** di dashboard Supabase dan pastikan tidak ada temuan "RLS disabled" / "SECURITY DEFINER exposed".
 Pooler transaksi (6543) aman dipakai: seluruh `set_config('app.school_id', …, true)` berada di dalam transaksi (`withTenant`).
@@ -202,6 +232,5 @@ Belum teruji: Redis sungguhan (diuji dalam keadaan mati, jalur fallback), RLS le
 ## Belum dicakup
 
 - Rapor belum memuat KKTP; deskripsi capaian belum bisa diedit guru. Presensi hanya rekap jumlah hari (belum absensi harian). Anggota ekskul diisi per semester (belum ada salin dari semester lalu). Persentase per jenis penilaian (mis. PAS 30%) belum ada: rumus nilai akhir memakai bobot kolom (`assessment_policy:manage` belum dipakai).
-- Belum ada UI untuk menonaktifkan akun, mengganti kata sandi, atau mereset MFA.
-- Login orang tua lewat OTP WhatsApp belum dibuat; sementara memakai email + kata sandi.
-- Cookie sesi bersifat stateless (JWT 8 jam): akun yang dinonaktifkan ditolak setelah cache Redis habis (paling lama 60 detik; langsung untuk aksi sensitif), dan token tidak bisa dicabut satu per satu.
+- Login orang tua lewat OTP WhatsApp belum dibuat; sementara memakai email + kata sandi. Aplikasi tidak mengirim email, jadi kata sandi awal dibagikan sekolah sendiri.
+- Cookie sesi berupa JWT 8 jam yang memuat `users.session_version` (migrasi 009). `getSession` mencocokkannya ke database tiap request, jadi nonaktif, reset, dan ganti kata sandi langsung mengeluarkan semua sesi lama. Satu perangkat saja belum bisa dicabut sendiri.

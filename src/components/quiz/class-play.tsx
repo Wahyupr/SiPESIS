@@ -1,6 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { SHADE } from '@/components/answer-grid';
+import { Icon } from '@/components/icon';
 import { OPT, TimerBar, useCountdown } from './shared';
 
 export interface PlayQuestion { body: string; options: string[]; correctIndex: number; timeLimit: number }
@@ -8,7 +10,7 @@ export interface PlayQuestion { body: string; options: string[]; correctIndex: n
 type Phase = 'intro' | 'ready' | 'question' | 'reveal' | 'end';
 
 const CHEERS = ['Hebat! 🎉', 'Keren! 🌟', 'Mantap! 🚀', 'Yeay! 🥳', 'Luar biasa! 🏆'];
-const COLORS = ['#f43f5e', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#ec4899'];
+const COLORS = ['#d6336c', '#1c5fbf', '#a86400', '#008672', '#ffdb3a'];
 
 /** Kuis bareng satu layar (proyektor): guru memandu, kelas menjawab bersama. Tanpa HP, tanpa PIN, semua di browser. */
 export function ClassPlay({ quizId, title, questions }: { quizId: string; title: string; questions: PlayQuestion[] }) {
@@ -48,11 +50,9 @@ export function ClassPlay({ quizId, title, questions }: { quizId: string; title:
   return (
     <div className="live stage" ref={stage}>
       <div className="live-head">
-        <Link href={`/kuis/${quizId}`} className="muted">← {title}</Link>
-        <div className="row" style={{ alignItems: 'center' }}>
-          {(phase === 'question' || phase === 'reveal') && <span className="pill">Soal {i + 1} dari {questions.length}</span>}
-          {canFull && <button className="btn" onClick={toggleFull}>{full ? 'Keluar layar penuh' : 'Layar penuh ⛶'}</button>}
-        </div>
+        <Link href={`/kuis/${quizId}`} className="backlink"><Icon name="back" size={16} />{title}</Link>
+        {(phase === 'question' || phase === 'reveal') && <span className="live-no">Soal <b>{i + 1}</b> dari {questions.length}</span>}
+        {canFull && <button type="button" className="btn small" onClick={toggleFull}>{full ? 'Keluar layar penuh' : 'Layar penuh'}</button>}
       </div>
 
       {phase === 'intro' && (
@@ -60,19 +60,19 @@ export function ClassPlay({ quizId, title, questions }: { quizId: string; title:
           <span className="stage-emoji" aria-hidden="true">🎮</span>
           <h1 className="stage-title">{title}</h1>
           <p className="stage-sub">{questions.length} soal · jawab bareng-bareng, ya!</p>
-          <button className="btn primary big" onClick={start} autoFocus>Mulai! 🚀</button>
+          <button type="button" className="btn primary big" onClick={start} autoFocus>Mulai! 🚀</button>
         </div>
       )}
 
       {phase === 'ready' && (
         <div className="stage-center" aria-live="assertive">
-          <span key={count} className="count-num">{count > 0 ? count : 'Ayo!'}</span>
+          <span key={count} className="count-num"><svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.6" /><path pathLength={1} d={SHADE} /></svg><b>{count > 0 ? count : 'Ayo!'}</b></span>
         </div>
       )}
 
       {(phase === 'question' || phase === 'reveal') && (
         <>
-          <section key={run} className="qcard q-in">
+          <section key={run} className="qcard">
             <p className="qbody">{q.body}</p>
             {phase === 'question' && (
               <div className={left <= 5000 ? 'hurry' : ''}><TimerBar leftMs={left} totalSec={q.timeLimit} /></div>
@@ -84,27 +84,26 @@ export function ClassPlay({ quizId, title, questions }: { quizId: string; title:
               const dim = phase === 'reveal' && !right;
               return (
                 <div key={k} className={`opt o${k} ${right ? 'right' : ''} ${dim ? 'dim' : ''}`} style={{ animationDelay: right ? '0s' : `${k * 90}ms` }}>
-                  <span className="opt-shape" aria-hidden="true">{OPT[k].shape}</span>
-                  <span className="opt-text"><b>{OPT[k].letter}.</b> {o}{right && <span className="sr-only"> (jawaban benar)</span>}</span>
+                  <span className="opt-bubble">
+                    <b>{OPT[k].letter}</b><i aria-hidden="true">{OPT[k].shape}</i>
+                    {right && <svg viewBox="-12 -12 24 24" aria-hidden="true"><path pathLength={1} d={SHADE} /></svg>}
+                  </span>
+                  <span className="opt-text">{o}{right && <span className="sr-only"> (jawaban benar)</span>}</span>
                 </div>
               );
             })}
           </div>
 
           {phase === 'question' && (
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button className="btn" onClick={() => setPhase('reveal')}>Lihat jawaban</button>
-            </div>
+            <div className="live-next"><button type="button" className="btn big" onClick={() => setPhase('reveal')}>Lihat jawaban</button></div>
           )}
           {phase === 'reveal' && (
             <>
               <Confetti key={run} />
-              <p className="cheer" role="status">
-                {CHEERS[i % CHEERS.length]} Jawabannya <b>{OPT[q.correctIndex].letter}</b>
-              </p>
-              <div className="row" style={{ justifyContent: 'center' }}>
-                <button className="btn primary big" onClick={next} autoFocus>
-                  {i + 1 < questions.length ? 'Soal berikutnya →' : 'Selesai! 🏁'}
+              <div className="live-next">
+                <p className="cheer" role="status">{CHEERS[i % CHEERS.length]} Jawabannya <b>{OPT[q.correctIndex].letter}</b></p>
+                <button type="button" className="btn primary big" onClick={next} autoFocus>
+                  {i + 1 < questions.length ? <>Soal berikutnya<Icon name="arrow" /></> : 'Selesai! 🏁'}
                 </button>
               </div>
             </>
@@ -120,8 +119,8 @@ export function ClassPlay({ quizId, title, questions }: { quizId: string; title:
           </div>
           <h1 className="stage-title">Hore, kuis selesai!</h1>
           <p className="stage-sub">Terima kasih sudah ikut main bareng. Kalian hebat!</p>
-          <div className="row" style={{ justifyContent: 'center' }}>
-            <button className="btn primary big" onClick={start}>Main lagi 🔁</button>
+          <div className="row">
+            <button type="button" className="btn primary big" onClick={start}>Main lagi</button>
             <Link href={`/kuis/${quizId}`} className="btn big">Kembali ke kuis</Link>
           </div>
         </div>

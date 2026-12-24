@@ -1,13 +1,16 @@
-import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { withTenant } from '@/lib/db';
 import { getSession } from '@/lib/auth/session';
 import { guardPage } from '@/lib/rbac/guard';
 import { isUuid } from '@/lib/action-runner';
 import { PREDICATE_LABEL } from '@/lib/report';
-import { Flash } from '@/components/flash';
+import { ActionForm } from '@/components/action-form';
 import { CheckAll } from '@/components/check-all';
+import { Flash } from '@/components/flash';
 import { Pager, PAGE_SIZE, SearchForm, cleanTerm, pageNum, urlWith } from '@/components/list-tools';
+import { PageHead } from '@/components/page-head';
+import { PendingButton } from '@/components/pending-button';
+import { PickButton } from '@/components/pick-button';
 import { addEkskulMembers, removeEkskulMember, saveEkskulGrades } from '../actions';
 
 export default async function EkskulDetailPage({ params, searchParams }: {
@@ -56,26 +59,22 @@ export default async function EkskulDetailPage({ params, searchParams }: {
   return (
     <>
       <Flash ok={sp.ok} err={sp.err} />
-      <div>
-        <Link href="/ekskul" className="muted">← Semua ekstrakurikuler</Link>
-        <h1 style={{ marginTop: 6 }}>{d.e.name}</h1>
-        <span className="muted">{d.year ? `${d.year.label} semester ${d.year.semester}` : 'Belum ada tahun ajaran aktif.'}</span>
-      </div>
+      <PageHead title={d.e.name} back={{ href: '/ekskul', label: 'Semua ekstrakurikuler' }}>
+        {d.year ? `${d.year.label} semester ${d.year.semester}` : 'Belum ada tahun ajaran aktif.'}
+      </PageHead>
 
       {d.year && (
         <div className="split">
-          <form action={saveEkskulGrades} className="card">
-            {hidden}
-            <h2>Anggota &amp; nilai <span className="count">{d.members.length}</span></h2>
+          <section className="card">
+            <h2>Anggota dan nilai <span className="count">{d.members.length}</span></h2>
             <div className="scroll">
-              <table className="table extras">
-                <thead><tr><th>Nama siswa</th><th>Kelas</th><th>Predikat</th><th>Keterangan</th><th /></tr></thead>
+              <table className="table">
+                <thead><tr><th>Nama siswa</th><th>Predikat</th><th>Keterangan</th><th></th></tr></thead>
                 <tbody>
-                  {d.members.length === 0 && <tr><td colSpan={5} className="muted">Belum ada anggota. Pilih siswa dari daftar di samping.</td></tr>}
+                  {d.members.length === 0 && <tr><td colSpan={4} className="emptycell">Belum ada anggota. Pilih siswa dari daftar di samping.</td></tr>}
                   {d.members.map((m) => (
                     <tr key={m.id}>
-                      <td>{m.full_name}</td>
-                      <td data-label="Kelas">{m.class_name ?? '—'}</td>
+                      <td><strong>{m.full_name}</strong><small>{m.class_name ?? '—'}</small></td>
                       {m.locked ? (
                         <>
                           <td data-label="Predikat">{m.predicate ? PREDICATE_LABEL[m.predicate] : '—'}</td>
@@ -84,17 +83,22 @@ export default async function EkskulDetailPage({ params, searchParams }: {
                         </>
                       ) : (
                         <>
+                          {/* Isian memakai atribut form: tabel tidak bisa dibungkus formulir nilai karena tiap baris punya formulir Keluarkan. */}
                           <td data-label="Predikat">
-                            <select name={`p:${m.id}`} defaultValue={m.predicate ?? ''} aria-label={`Predikat ${m.full_name}`}>
+                            <select key={m.predicate} form="nilai-ekskul" name={`p:${m.id}`} defaultValue={m.predicate ?? ''} aria-label={`Predikat ${m.full_name}`}>
                               <option value="">—</option>
                               {Object.entries(PREDICATE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                             </select>
                           </td>
                           <td data-label="Keterangan">
-                            <input name={`k:${m.id}`} defaultValue={m.note ?? ''} maxLength={300} aria-label={`Keterangan ${m.full_name}`} placeholder="mis. Aktif dalam kegiatan perkemahan" />
+                            <input form="nilai-ekskul" name={`k:${m.id}`} defaultValue={m.note ?? ''} maxLength={300} aria-label={`Keterangan ${m.full_name}`} placeholder="mis. Aktif dalam perkemahan" />
                           </td>
                           <td className="actions">
-                            <button className="btn small danger" type="submit" form={`rm-${m.id}`} aria-label={`Keluarkan ${m.full_name}`}>Keluarkan</button>
+                            <ActionForm action={removeEkskulMember}>
+                              {hidden}<input type="hidden" name="studentId" value={m.id} />
+                              <PendingButton className="btn small ghost danger" pendingText="Mengeluarkan…" aria-label={`Keluarkan ${m.full_name}`}
+                                             confirm={`Keluarkan ${m.full_name} dari ${d.e.name}?${m.predicate || m.note ? ' Predikat dan keterangannya ikut terhapus.' : ''}`}>Keluarkan</PendingButton>
+                            </ActionForm>
                           </td>
                         </>
                       )}
@@ -103,14 +107,8 @@ export default async function EkskulDetailPage({ params, searchParams }: {
                 </tbody>
               </table>
             </div>
-            {open > 0 && <div><button className="btn primary" type="submit">Simpan nilai</button></div>}
-          </form>
-          {/* Formulir tidak boleh bersarang: tombol Keluarkan di tabel menunjuk formulir ini lewat atribut form. */}
-          {d.members.filter((m) => !m.locked).map((m) => (
-            <form key={m.id} id={`rm-${m.id}`} action={removeEkskulMember} hidden>
-              {hidden}<input type="hidden" name="studentId" value={m.id} />
-            </form>
-          ))}
+            {open > 0 && <ActionForm id="nilai-ekskul" action={saveEkskulGrades} className="savebar">{hidden}<PendingButton pendingText="Menyimpan…">Simpan nilai</PendingButton></ActionForm>}
+          </section>
 
           <section className="card">
             <div className="cardhead">
@@ -120,22 +118,22 @@ export default async function EkskulDetailPage({ params, searchParams }: {
             {d.free.length === 0 ? (
               <p className="emptynote">{cari ? 'Tidak ada siswa yang cocok.' : 'Semua siswa yang berkelas di tahun ajaran aktif sudah menjadi anggota.'}</p>
             ) : (
-              <form action={addEkskulMembers} className="stack">
+              <ActionForm action={addEkskulMembers} className="stack">
                 {hidden}
-                <ul className="picklist">
+                <ul className="picklist tall">
                   <li className="pickall"><label><CheckAll name="studentId" label="Pilih semua di halaman ini" /> Pilih semua di halaman ini</label></li>
                   {d.free.map((s) => (
                     <li key={s.id}>
                       <label>
                         <input type="checkbox" name="studentId" value={s.id} />
                         <span>{s.full_name}</span>
-                        <small className="muted">{s.class_name}</small>
+                        <small>{s.class_name}</small>
                       </label>
                     </li>
                   ))}
                 </ul>
-                <div><button className="btn primary" type="submit">Tambahkan</button></div>
-              </form>
+                <PickButton name="studentId" action="Tambahkan" pendingText="Menambahkan…" />
+              </ActionForm>
             )}
             <Pager total={d.fTotal} page={pc} href={(n) => urlWith(base, { cari, pc: n })} />
           </section>

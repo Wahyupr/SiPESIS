@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
     'SELECT 1 FROM my_schools($1) WHERE school_id::text = $2', [session.userId, schoolId]);
   if (!rowCount) return redirectTo(req, '/forbidden');
 
-  const token = await signSession({ userId: session.userId, schoolId, mfaVerified: session.mfaVerified });
+  const token = await signSession({ ...session, schoolId });
   const res = redirectTo(req, '/');
   res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions);
   return res;

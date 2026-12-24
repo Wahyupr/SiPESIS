@@ -1,7 +1,11 @@
 import Link from 'next/link';
 import { withTenant } from '@/lib/db';
 import { guardPage } from '@/lib/rbac/guard';
+import { ActionForm } from '@/components/action-form';
 import { Flash } from '@/components/flash';
+import { Icon } from '@/components/icon';
+import { Modal } from '@/components/modal';
+import { PendingButton } from '@/components/pending-button';
 import { createEkskul, deleteEkskul } from '../actions';
 
 const BASE = '/admin/data/ekskul';
@@ -21,46 +25,44 @@ export default async function EkskulPage({ searchParams }: { searchParams: Promi
   return (
     <>
       <Flash ok={sp.ok} err={sp.err} />
-      <form action={createEkskul} className="card">
-        <h2>Tambah ekstrakurikuler</h2>
-        <input type="hidden" name="back" value={BASE} />
-        <div className="row">
-          <label className="field grow">Nama — pisahkan dengan koma untuk menambah banyak sekaligus
-            <input name="name" placeholder="Pramuka, PMR, Futsal" maxLength={2000} required autoComplete="off" />
-          </label>
-          <button className="btn primary" type="submit">Tambah</button>
+      <section>
+        <div className="cardhead">
+          <h2>Ekstrakurikuler <span className="count">{rows.length}</span></h2>
+          <Modal label="Tambah ekskul" title="Tambah ekstrakurikuler">
+            <ActionForm action={createEkskul} className="stack">
+              <input type="hidden" name="back" value={BASE} />
+              <label className="field">Nama ekstrakurikuler
+                <textarea name="name" rows={3} placeholder="Pramuka, PMR, Futsal" maxLength={2000} required />
+                <small className="hint">Pisahkan dengan koma atau baris baru untuk menambah banyak sekaligus.</small>
+              </label>
+              <PendingButton pendingText="Menambah…">Tambah</PendingButton>
+            </ActionForm>
+          </Modal>
         </div>
-      </form>
-
-      <section className="card">
-        <h2>Ekstrakurikuler <span className="count">{rows.length}</span></h2>
-        <p className="muted" style={{ margin: 0 }}>
-          Pembina ditetapkan di <Link href="/admin/pengguna">Pengguna &amp; peran</Link>; pembina lalu mengisi anggota dan nilainya di menu Ekstrakurikuler.
+        {rows.length === 0 && <p className="emptynote">Belum ada ekstrakurikuler. Klik “Tambah ekskul” untuk memulai.</p>}
+        <div className="classgrid">
+          {rows.map((e) => (
+            <div key={e.id} className="card itemcard">
+              <div className="itemcard-top">
+                <strong>{e.name}</strong>
+                {!e.coaches && e.members === 0 && (
+                  <ActionForm action={deleteEkskul}>
+                    <input type="hidden" name="ekskulId" value={e.id} />
+                    <input type="hidden" name="back" value={BASE} />
+                    <PendingButton className="btn small ghost trash" pendingText="Menghapus…" aria-label={`Hapus ${e.name}`}
+                                   confirm={`Hapus ekstrakurikuler ${e.name}? Tindakan ini tidak bisa dibatalkan.`}><Icon name="trash" /></PendingButton>
+                  </ActionForm>
+                )}
+              </div>
+              <span>{e.coaches ?? <span className="pill warn">Belum ada pembina</span>}</span>
+              <div className="itemcard-foot"><Icon name="users" size={16} />{e.members} anggota</div>
+            </div>
+          ))}
+        </div>
+        <p className="hint">
+          Pembina ditetapkan di <Link href="/admin/pengguna?bagian=pembina">Pengguna &amp; peran</Link>, lalu mengisi anggota dan nilai di menu Ekstrakurikuler.
+          Anggota dihitung di tahun ajaran aktif. Ekskul yang punya pembina atau anggota tidak bisa dihapus.
         </p>
-        <div className="scroll">
-          <table className="table">
-            <thead><tr><th>Nama</th><th>Pembina</th><th>Anggota (tahun aktif)</th><th></th></tr></thead>
-            <tbody>
-              {rows.length === 0 && <tr><td colSpan={4} className="muted">Belum ada ekstrakurikuler.</td></tr>}
-              {rows.map((e) => (
-                <tr key={e.id}>
-                  <td>{e.name}</td>
-                  <td data-label="Pembina" className={e.coaches ? '' : 'muted'}>{e.coaches ?? '—'}</td>
-                  <td data-label="Anggota">{e.members}</td>
-                  <td className="actions">
-                    {!e.coaches && e.members === 0 && (
-                      <form action={deleteEkskul}>
-                        <input type="hidden" name="ekskulId" value={e.id} />
-                        <input type="hidden" name="back" value={BASE} />
-                        <button className="btn small danger" type="submit" aria-label={`Hapus ${e.name}`}>Hapus</button>
-                      </form>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
       </section>
     </>
   );

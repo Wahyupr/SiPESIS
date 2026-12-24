@@ -3,7 +3,11 @@ import { guardPage } from '@/lib/rbac/guard';
 import { isUuid } from '@/lib/action-runner';
 import { aiEnabled } from '@/lib/ai';
 import { LETTERS, MAX_AI_QUESTIONS, TYPE_LABEL, gradesFor } from '@/lib/questions';
+import { ActionForm } from '@/components/action-form';
 import { Flash } from '@/components/flash';
+import { Icon } from '@/components/icon';
+import { Modal } from '@/components/modal';
+import { PageHead } from '@/components/page-head';
 import { PendingButton } from '@/components/pending-button';
 import { PAGE_SIZE, Pager, SearchForm, cleanTerm, pageNum, urlWith } from '@/components/list-tools';
 import { createBankQuestion, deleteBankQuestion, generateBankQuestions } from './actions';
@@ -67,17 +71,31 @@ export default async function BankSoalPage({ searchParams }: {
 
   return (
     <>
-      <header className="pagehead">
-        <h1>Bank soal</h1>
-        <p className="lede" style={{ marginBottom: 0 }}>Kumpulan soal pilihan ganda dan esai per mapel dan kelas. Tulis sendiri atau minta AI menyusunkan.</p>
-      </header>
-      <Flash ok={sp.ok} err={sp.err} />
-
-      {d.subjects.length === 0 ? <p className="emptynote">Belum ada mata pelajaran. Minta operator menambahkannya di Data master.</p> : (
-        <div className="foldgrid">
-          <details className="card fold" open={d.total === 0}>
-            <summary><span className="foldicon" aria-hidden="true">✦</span>Buat dengan AI<small>Pilih mapel, kelas, jenis, dan jumlah soal</small></summary>
-            <form action={generateBankQuestions} className="stack">
+      <PageHead title="Bank soal" actions={d.subjects.length > 0 && (
+        <>
+          <Modal label="Tulis soal" title="Tulis soal" icon="edit" className="btn" wide>
+            <ActionForm action={createBankQuestion} className="stack qform">
+              <input type="hidden" name="back" value={BASE} />
+              {meta}
+              {typeRadios}
+              <label className="field">Pertanyaan<textarea name="body" rows={3} maxLength={2000} required /></label>
+              <fieldset className="opts mc-only">
+                <legend>Pilihan jawaban. Arsir bulatan yang benar; E boleh kosong.</legend>
+                {LETTERS.map((L, i) => (
+                  <div key={L} className="opt-row">
+                    <input type="radio" name="correct" value={i} defaultChecked={i === 0} aria-label={`Jawaban benar adalah ${L}`} />
+                    <b aria-hidden="true">{L}</b>
+                    <input name={`o${i}`} maxLength={300} aria-label={`Pilihan ${L}`} />
+                  </div>
+                ))}
+              </fieldset>
+              <label className="field">Kunci jawaban atau pembahasan (opsional)<textarea name="answer" rows={2} maxLength={4000} /></label>
+              {topic}
+              <PendingButton pendingText="Menyimpan…">Simpan soal</PendingButton>
+            </ActionForm>
+          </Modal>
+          <Modal label="Buat dengan AI" title="Buat soal dengan AI" icon="spark" wide>
+            <ActionForm action={generateBankQuestions} className="stack">
               <input type="hidden" name="back" value={BASE} />
               {meta}
               {typeRadios}
@@ -85,39 +103,21 @@ export default async function BankSoalPage({ searchParams }: {
                 <label className="field">Jumlah soal<input name="count" type="number" min={1} max={MAX_AI_QUESTIONS} defaultValue={5} required className="num" /></label>
                 <div className="grow">{topic}</div>
               </div>
-              <p className="muted" style={{ margin: 0 }}>
+              <p className="hint">
                 {aiEnabled()
                   ? 'Hasil AI langsung masuk bank soal dengan tanda “AI”. Periksa kebenarannya sebelum dipakai. Yang dikirim ke AI hanya mapel, kelas, jenis, jumlah, dan topik.'
                   : 'Fitur AI belum aktif: isi AI_API_KEY di konfigurasi server.'}
               </p>
-              <div><PendingButton pendingText="AI sedang menyusun soal…">Buat soal</PendingButton></div>
-            </form>
-          </details>
+              <PendingButton pendingText="AI sedang menyusun soal…">Buat soal</PendingButton>
+            </ActionForm>
+          </Modal>
+        </>
+      )}>
+        Soal pilihan ganda dan esai per mapel dan kelas. Tulis sendiri atau minta AI menyusunkan.
+      </PageHead>
+      <Flash ok={sp.ok} err={sp.err} />
 
-          <details className="card fold">
-            <summary><span className="foldicon" aria-hidden="true">+</span>Tulis soal manual<small>Pilihan ganda atau esai</small></summary>
-            <form action={createBankQuestion} className="stack qform">
-              <input type="hidden" name="back" value={BASE} />
-              {meta}
-              {typeRadios}
-              <label className="field">Pertanyaan<textarea name="body" rows={3} maxLength={2000} required /></label>
-              <fieldset className="opts mc-only">
-                <legend>Pilihan jawaban (tandai yang benar; E boleh kosong)</legend>
-                {LETTERS.map((L, i) => (
-                  <div key={L} className="opt-row">
-                    <input type="radio" name="correct" value={i} defaultChecked={i === 0} aria-label={`Jawaban benar adalah ${L}`} />
-                    <b>{L}</b>
-                    <input name={`o${i}`} maxLength={300} aria-label={`Pilihan ${L}`} />
-                  </div>
-                ))}
-              </fieldset>
-              <label className="field">Kunci jawaban / pembahasan (opsional)<textarea name="answer" rows={2} maxLength={4000} /></label>
-              {topic}
-              <div><button className="btn primary" type="submit">Simpan soal</button></div>
-            </form>
-          </details>
-        </div>
-      )}
+      {d.subjects.length === 0 && <p className="emptynote">Belum ada mata pelajaran. Minta operator menambahkannya di Data master.</p>}
 
       <section className="card">
         <div className="cardhead">
@@ -129,44 +129,48 @@ export default async function BankSoalPage({ searchParams }: {
               {Object.entries(TYPE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           </SearchForm>
         </div>
-        {d.rows.length === 0 && <p className="muted" style={{ margin: 0 }}>{d.total === 0 && !term && !mapel && !kelas && !jenis ? 'Belum ada soal.' : 'Tidak ada soal yang cocok.'}</p>}
-        <ol className="rundown">
-          {d.rows.map((x, i) => (
-            <li key={x.id}>
-              <span className="rd-no">{(page - 1) * PAGE_SIZE + i + 1}</span>
-              <div className="rd-main">
+        {d.rows.length === 0 && <p className="emptynote">{d.total === 0 && !term && !mapel && !kelas && !jenis ? 'Belum ada soal. Mulai dengan “Tulis soal” atau “Buat dengan AI”.' : 'Tidak ada soal yang cocok.'}</p>}
+        <ol className="questions">
+          {d.rows.map((x, i) => {
+            const no = (page - 1) * PAGE_SIZE + i + 1;
+            return (
+              <li key={x.id}>
+                <span className="no">{no}</span>
                 <div>
-                  <span className="pill">{x.subject}</span><span className="pill">Kelas {x.grade_level}</span>
-                  <span className="pill">{TYPE_LABEL[x.type]}</span>{x.source === 'ai' && <span className="pill warn">AI</span>}
-                  {x.topic && <span className="muted"> {x.topic}</span>}
+                  <span className="pills">
+                    <span className="pill">{x.subject}</span><span className="pill">Kelas {x.grade_level}</span>
+                    <span className="pill">{TYPE_LABEL[x.type]}</span>{x.source === 'ai' && <span className="pill warn">AI</span>}
+                    {x.topic && <span className="muted">{x.topic}</span>}
+                  </span>
+                  <strong className="qtext">{x.body}</strong>
+                  {x.options && (
+                    <ul className="choices">
+                      {x.options.map((o, k) => (
+                        <li key={k} className={k === x.correct_index ? 'right' : ''}>
+                          <b>{LETTERS[k]}</b>{o}{k === x.correct_index && <span className="sr-only"> (jawaban benar)</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {x.answer && (
+                    <details className="fold">
+                      <summary>{x.type === 'esai' ? 'Kunci jawaban' : 'Pembahasan'}</summary>
+                      <p className="qtext">{x.answer}</p>
+                    </details>
+                  )}
+                  <small className="muted">Dibuat oleh {x.author ?? '—'}</small>
                 </div>
-                <strong className="qtext">{x.body}</strong>
-                {x.options && (
-                  <ul className="rd-opts">
-                    {x.options.map((o, k) => (
-                      <li key={k} className={k === x.correct_index ? 'right' : ''}>
-                        <b>{LETTERS[k]}</b> {o}{k === x.correct_index && <span className="sr-only"> (jawaban benar)</span>}
-                      </li>
-                    ))}
-                  </ul>
+                {x.created_by === ctx.userId && (
+                  <ActionForm action={deleteBankQuestion}>
+                    <input type="hidden" name="questionId" value={x.id} />
+                    <input type="hidden" name="back" value={back} />
+                    <PendingButton className="btn small ghost trash" pendingText="Menghapus…" aria-label={`Hapus soal ${no}`}
+                                   confirm={`Hapus soal nomor ${no}? Tindakan ini tidak bisa dibatalkan.`}><Icon name="trash" /></PendingButton>
+                  </ActionForm>
                 )}
-                {x.answer && (
-                  <details className="subfold">
-                    <summary>{x.type === 'esai' ? 'Kunci jawaban' : 'Pembahasan'}</summary>
-                    <p className="qtext" style={{ margin: 0 }}>{x.answer}</p>
-                  </details>
-                )}
-                <span className="muted" style={{ fontSize: 13 }}>oleh {x.author ?? '—'}</span>
-              </div>
-              {x.created_by === ctx.userId && (
-                <form action={deleteBankQuestion}>
-                  <input type="hidden" name="questionId" value={x.id} />
-                  <input type="hidden" name="back" value={back} />
-                  <button className="btn small ghost" type="submit" aria-label={`Hapus soal ${(page - 1) * PAGE_SIZE + i + 1}`}>Hapus</button>
-                </form>
-              )}
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ol>
         <Pager total={d.total} page={page} href={(n) => urlWith(BASE, { ...filters, p: n })} />
       </section>

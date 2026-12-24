@@ -16,6 +16,9 @@ export const DEMO_ACCOUNTS = [
   { email: 'kepsek@demo.id', label: 'Kepala Madrasah' },
   { email: 'guru@demo.id', label: 'Guru Mapel (Matematika)' },
   { email: 'wali@demo.id', label: 'Wali Kelas VIII B + Guru IPA' },
+  { email: 'bk@demo.id', label: 'Guru BK' },
+  { email: 'pembina@demo.id', label: 'Pembina Ekskul' },
+  { email: 'siswa@demo.id', label: 'Siswa (Citra, VIII B)' },
   { email: 'ortu@demo.id', label: 'Orang Tua' },
 ] as const;
 

@@ -1,38 +1,19 @@
 'use server';
 
-import { redirect } from 'next/navigation';
-import { revalidatePath } from 'next/cache';
 import bcrypt from 'bcryptjs';
+import type { PoolClient } from 'pg';
+import { need, runAction, str, uuid } from '@/lib/action-runner';
+import { passwordError } from '@/lib/auth/password';
 import { withTenant } from '@/lib/db';
-import { AuthzError, audit, requireSchoolPermission } from '@/lib/rbac/guard';
+import { audit, requireSchoolPermission } from '@/lib/rbac/guard';
 import { invalidateAuthz } from '@/lib/rbac/loader';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAGE = '/admin/pengguna';
 
-class UserError extends Error {}
-const need = (ok: unknown, msg: string) => { if (!ok) throw new UserError(msg); };
-const str = (fd: FormData, k: string) => String(fd.get(k) ?? '').trim();
-const id = (fd: FormData, k: string) => { const v = str(fd, k); need(UUID.test(v), 'Data tidak valid'); return v; };
-
-/** Menjalankan aksi; kegagalan input -> pesan di halaman, kegagalan hak -> /forbidden. */
-async function run(fn: () => Promise<string>): Promise<never> {
-  let msg: string;
-  try {
-    msg = `ok=${encodeURIComponent(await fn())}`;
-  } catch (e) {
-    if (e instanceof UserError) msg = `err=${encodeURIComponent(e.message)}`;
-    else if (e instanceof AuthzError) redirect(e.code === 'UNAUTHENTICATED' ? '/login' : e.code === 'MFA_REQUIRED' ? '/mfa' : '/forbidden');
-    else throw e;
-  }
-  revalidatePath(PAGE);
-  redirect(`${PAGE}?${msg}`);
-}
-
 export async function grantRole(fd: FormData) {
-  await run(async () => {
+  await runAction(fd, PAGE, async () => {
     const ctx = await requireSchoolPermission('role:manage');
-    const userId = id(fd, 'userId');
+    const userId = uuid(fd, 'userId');
     const roleKey = str(fd, 'roleKey');
     await withTenant(ctx.schoolId, async (q) => {
       const member = await q.query('SELECT 1 FROM user_roles WHERE user_id = $1 LIMIT 1', [userId]);
@@ -50,14 +31,14 @@ export async function grantRole(fd: FormData) {
 }
 
 export async function revokeRole(fd: FormData) {
-  await run(async () => {
+  await runAction(fd, PAGE, async () => {
     const ctx = await requireSchoolPermission('role:manage');
-    const userId = id(fd, 'userId');
+    const userId = uuid(fd, 'userId');
     const roleKey = str(fd, 'roleKey');
     need(userId !== ctx.userId, 'Anda tidak dapat mencabut peran Anda sendiri');
     await withTenant(ctx.schoolId, async (q) => {
       const count = await q.query<{ n: string }>('SELECT count(*)::text AS n FROM user_roles WHERE user_id = $1', [userId]);
-      need(Number(count.rows[0].n) > 1, 'Ini peran terakhir pengguna. Nonaktifkan akun bila ingin menghentikan aksesnya.');
+      need(Number(count.rows[0].n) > 1 || await inOtherSchool(q, userId, ctx.schoolId), 'Ini peran terakhir pengguna. Nonaktifkan akun bila ingin menghentikan aksesnya.');
       await q.query(
         `DELETE FROM user_roles WHERE user_id = $1 AND role_id IN (SELECT id FROM roles WHERE key = $2)`,
         [userId, roleKey]);
@@ -69,7 +50,7 @@ export async function revokeRole(fd: FormData) {
 }
 
 export async function createUser(fd: FormData) {
-  await run(async () => {
+  await runAction(fd, PAGE, async () => {
     const ctx = await requireSchoolPermission('user:manage');
     await requireSchoolPermission('role:manage');
     const email = str(fd, 'email').toLowerCase();
@@ -78,7 +59,8 @@ export async function createUser(fd: FormData) {
     const roleKey = str(fd, 'roleKey');
     need(/^\S+@\S+\.\S+$/.test(email), 'Email tidak valid');
     need(fullName.length >= 2, 'Nama wajib diisi');
-    need(password.length >= 10, 'Kata sandi minimal 10 karakter');
+    const invalid = passwordError(password);
+    need(!invalid, invalid ?? '');
 
     const hash = await bcrypt.hash(password, 12);
     const newId = await withTenant(ctx.schoolId, async (q) => {
@@ -86,7 +68,7 @@ export async function createUser(fd: FormData) {
         `SELECT id FROM roles WHERE key = $1 AND (school_id IS NULL OR school_id = $2)`, [roleKey, ctx.schoolId]);
       need(role.rowCount, 'Peran tidak ditemukan');
       const u = await q.query<{ id: string }>(
-        `INSERT INTO users (email, full_name, password_hash) VALUES ($1, $2, $3)
+        `INSERT INTO users (email, full_name, password_hash, must_change_password) VALUES ($1, $2, $3, true)
          ON CONFLICT (email) DO NOTHING RETURNING id`, [email, fullName, hash]);
       need(u.rowCount, 'Email sudah terdaftar');
       await q.query(
@@ -99,10 +81,65 @@ export async function createUser(fd: FormData) {
   });
 }
 
+const inOtherSchool = async (q: PoolClient, userId: string, schoolId: string) =>
+  !!(await q.query('SELECT 1 FROM my_schools($1) WHERE school_id <> $2', [userId, schoolId])).rowCount;
+
+/**
+ * Ubah akun anggota sekolah ini. Akun berlaku lintas sekolah, jadi akun yang juga dipakai sekolah lain ditolak:
+ * operator di sini bisa memakai kata sandi yang ia reset untuk masuk ke data sekolah itu.
+ */
+async function changeAccount(fd: FormData, action: string, set: string, params: unknown[] = []) {
+  const ctx = await requireSchoolPermission('user:manage');
+  const userId = uuid(fd, 'userId');
+  need(userId !== ctx.userId, 'Anda tidak dapat melakukan ini pada akun Anda sendiri');
+  await withTenant(ctx.schoolId, async (q) => {
+    const member = await q.query('SELECT 1 FROM user_roles WHERE user_id = $1 LIMIT 1', [userId]);
+    need(member.rowCount, 'Pengguna bukan anggota sekolah ini');
+    need(!(await inOtherSchool(q, userId, ctx.schoolId)), 'Akun ini juga dipakai di sekolah lain. Untuk menghentikan aksesnya di sini, cabut perannya.');
+    // session_version naik: semua sesi lama akun ini langsung keluar.
+    const r = await q.query(
+      `UPDATE users SET ${set}, session_version = session_version + 1 WHERE id = $1 AND NOT is_platform_admin`, [userId, ...params]);
+    need(r.rowCount, 'Akun admin platform tidak dapat diubah dari sini');
+  });
+  await audit(ctx, action, 'user', userId);
+}
+
+export async function deactivateUser(fd: FormData) {
+  await runAction(fd, PAGE, async () => {
+    await changeAccount(fd, 'user.deactivated', 'is_active = false');
+    return 'Akun dinonaktifkan';
+  });
+}
+
+export async function activateUser(fd: FormData) {
+  await runAction(fd, PAGE, async () => {
+    await changeAccount(fd, 'user.activated', 'is_active = true');
+    return 'Akun diaktifkan kembali';
+  });
+}
+
+export async function resetPassword(fd: FormData) {
+  await runAction(fd, PAGE, async () => {
+    await requireSchoolPermission('user:manage'); // sebelum bcrypt yang berat
+    const password = String(fd.get('password') ?? '');
+    const invalid = passwordError(password);
+    need(!invalid, invalid ?? '');
+    await changeAccount(fd, 'user.password_reset', 'password_hash = $2, must_change_password = true', [await bcrypt.hash(password, 12)]);
+    return 'Kata sandi direset. Sampaikan ke pengguna; ia diminta membuat kata sandi baru saat masuk.';
+  });
+}
+
+export async function resetMfa(fd: FormData) {
+  await runAction(fd, PAGE, async () => {
+    await changeAccount(fd, 'user.mfa_reset', 'mfa_secret = NULL, mfa_enabled = false');
+    return 'MFA direset. Pengguna mendaftarkan ulang autentikator saat masuk berikutnya.';
+  });
+}
+
 export async function assignTeaching(fd: FormData) {
-  await run(async () => {
+  await runAction(fd, PAGE, async () => {
     const ctx = await requireSchoolPermission('role:manage');
-    const userId = id(fd, 'userId'), classId = id(fd, 'classId'), subjectId = id(fd, 'subjectId');
+    const userId = uuid(fd, 'userId'), classId = uuid(fd, 'classId'), subjectId = uuid(fd, 'subjectId');
     await withTenant(ctx.schoolId, async (q) => {
       const isTeacher = await q.query(
         `SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.key = 'guru_mapel'`, [userId]);
@@ -122,9 +159,9 @@ export async function assignTeaching(fd: FormData) {
 }
 
 export async function removeTeaching(fd: FormData) {
-  await run(async () => {
+  await runAction(fd, PAGE, async () => {
     const ctx = await requireSchoolPermission('role:manage');
-    const assignmentId = id(fd, 'assignmentId');
+    const assignmentId = uuid(fd, 'assignmentId');
     const userId = await withTenant(ctx.schoolId, async (q) => {
       const r = await q.query<{ user_id: string }>('DELETE FROM teaching_assignments WHERE id = $1 RETURNING user_id', [assignmentId]);
       need(r.rowCount, 'Penugasan tidak ditemukan');
@@ -137,9 +174,9 @@ export async function removeTeaching(fd: FormData) {
 }
 
 export async function assignCoach(fd: FormData) {
-  await run(async () => {
+  await runAction(fd, PAGE, async () => {
     const ctx = await requireSchoolPermission('role:manage');
-    const userId = id(fd, 'userId'), ekskulId = id(fd, 'ekskulId');
+    const userId = uuid(fd, 'userId'), ekskulId = uuid(fd, 'ekskulId');
     await withTenant(ctx.schoolId, async (q) => {
       const isCoach = await q.query(
         `SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.key = 'pembina_ekskul'`, [userId]);
@@ -157,9 +194,9 @@ export async function assignCoach(fd: FormData) {
 }
 
 export async function removeCoach(fd: FormData) {
-  await run(async () => {
+  await runAction(fd, PAGE, async () => {
     const ctx = await requireSchoolPermission('role:manage');
-    const userId = id(fd, 'userId'), ekskulId = id(fd, 'ekskulId');
+    const userId = uuid(fd, 'userId'), ekskulId = uuid(fd, 'ekskulId');
     await withTenant(ctx.schoolId, async (q) => {
       const r = await q.query(
         `DELETE FROM extracurricular_coaches WHERE user_id = $1 AND extracurricular_id = $2
@@ -173,9 +210,9 @@ export async function removeCoach(fd: FormData) {
 }
 
 export async function setHomeroom(fd: FormData) {
-  await run(async () => {
+  await runAction(fd, PAGE, async () => {
     const ctx = await requireSchoolPermission('role:manage');
-    const userId = id(fd, 'userId'), classId = id(fd, 'classId');
+    const userId = uuid(fd, 'userId'), classId = uuid(fd, 'classId');
     const prev = await withTenant(ctx.schoolId, async (q) => {
       const isWali = await q.query(
         `SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.key = 'wali_kelas'`, [userId]);

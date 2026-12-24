@@ -1,9 +1,16 @@
 import Link from 'next/link';
+import { percent } from '@/lib/activity';
 import { guardPage } from '@/lib/rbac/guard';
 import { NAV } from '@/lib/rbac/routes';
-import { can } from '@/lib/rbac/policy';
+import { can, navFor } from '@/lib/rbac/policy';
 import { withTenant } from '@/lib/db';
+import { greeting } from '@/lib/greeting';
 import { getMe } from '@/lib/me';
+import { StatusMark } from '@/components/bubbles';
+import { Icon } from '@/components/icon';
+import { SkinArt } from '@/components/skin-art';
+import { Dashboard, loadDashboard, seesDashboard } from './dashboard';
+import { loadGradeRows } from './penilaian/rows';
 
 const ROLE_LABEL: Record<string, string> = {
   operator: 'Operator Sekolah', waka_kurikulum: 'Waka Kurikulum', kepala_sekolah: 'Kepala Sekolah/Madrasah',
@@ -12,20 +19,15 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 const HINT: Record<string, string> = {
-  '/penilaian': 'Isi dan tinjau nilai per kelas dan mata pelajaran.',
-  '/rapor': 'Lihat, ajukan, dan terbitkan rapor.',
+  '/penilaian': 'Nilai per kelas dan mata pelajaran.',
+  '/rapor': 'Lihat dan cetak rapor per semester.',
   '/ekskul': 'Isi anggota dan nilai ekstrakurikuler binaan.',
-  '/kuis': 'Kuis seru satu kelas lewat PIN, tanpa login siswa.',
+  '/kuis': 'Kuis satu kelas bareng-bareng di layar proyektor.',
   '/bank-soal': 'Soal pilihan ganda dan esai, tulis sendiri atau buat dengan AI.',
   '/admin/data': 'Tahun ajaran, mapel, kelas, dan siswa.',
   '/admin/pengguna': 'Beri peran, buat akun, atur penugasan mengajar.',
   '/admin/audit': 'Jejak perubahan dan akses yang ditolak.',
 };
-
-function greeting() {
-  const h = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' }).format(new Date()));
-  return h < 11 ? 'Selamat pagi' : h < 15 ? 'Selamat siang' : h < 18 ? 'Selamat sore' : 'Selamat malam';
-}
 
 export default async function Home() {
   const ctx = await guardPage();
@@ -34,46 +36,45 @@ export default async function Home() {
   const firstName = me.fullName.split(/\s+/)[0] ?? '';
   const today = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' }).format(new Date());
 
-  const a = ctx.assignments;
-  const schoolWide = ctx.grants.some((g) => g.scope === 'all');
+  const head = (
+    <>
+      <h1>{greeting()}, {firstName}</h1>
+      <dl className="ident">
+        <div><dt>Tanggal</dt><dd>{today}</dd></div>
+        <div><dt>Sekolah</dt><dd>{schoolName}</dd></div>
+        <div><dt>Peran</dt><dd>{ctx.roles.map((r) => ROLE_LABEL[r.key] ?? r.key).join(', ')}</dd></div>
+      </dl>
+    </>
+  );
+
+  // Belum ada kelas di tahun ajaran aktif: jatuh ke beranda biasa dengan petunjuk pengisian.
+  const dash = seesDashboard(ctx) ? await loadDashboard(ctx) : null;
+  if (dash) return <Dashboard ctx={ctx} data={dash}>{head}</Dashboard>;
 
   // Angka sekolah hanya untuk peran yang punya akses seluruh sekolah; RLS membatasi ke sekolah aktif.
-  const counts = schoolWide
+  const counts = seesDashboard(ctx)
     ? await withTenant(ctx.schoolId, async (q) => (await q.query<{ kelas: number; siswa: number; pengguna: number }>(
         `SELECT (SELECT count(*)::int FROM classes) AS kelas,
                 (SELECT count(*)::int FROM students) AS siswa,
                 (SELECT count(DISTINCT user_id)::int FROM user_roles) AS pengguna`)).rows[0])
     : null;
 
-  const tiles: { n: number; label: string }[] = counts
-    ? [{ n: counts.kelas, label: 'Kelas' }, { n: counts.siswa, label: 'Siswa' }, { n: counts.pengguna, label: 'Pengguna' }]
-    : [
-        { n: a.teaching.length, label: 'Penugasan mengajar' },
-        { n: a.homeroomClassIds.length, label: 'Kelas perwalian' },
-        { n: a.extracurricularIds.length, label: 'Ekskul binaan' },
-        { n: a.childStudentIds.length, label: 'Anak terhubung' },
-      ].filter((t) => t.n > 0);
-
-  const links = NAV.filter((n) => n.href !== '/' && (!n.permission || can(ctx, n.permission)));
+  // Yang dikerjakan guru setiap hari: nilai kelas-mapelnya sendiri di tahun ajaran aktif.
+  const mine = can(ctx, 'grade:write')
+    ? (await loadGradeRows(ctx)).filter((x) => !x.year && can(ctx, 'grade:write', { schoolId: ctx.schoolId, classId: x.class_id, subjectId: x.subject_id }))
+    : [];
+  const links = navFor(ctx, NAV).filter((n) => n.href !== '/');
   const empty = counts && counts.kelas === 0 && counts.siswa === 0;
 
   return (
     <>
-      <header className="pagehead">
-        <p className="eyebrow">{today}</p>
-        <h1>{greeting()}, {firstName} <span className="wave" aria-hidden="true">👋</span></h1>
-        <p className="lede">{schoolName}</p>
-        <div className="roles">{ctx.roles.map((r) => <span key={r.key} className="pill">{ROLE_LABEL[r.key] ?? r.key}</span>)}</div>
-      </header>
+      <section className="card hero"><SkinArt at="hero" /><div className="hero-main">{head}</div></section>
 
-      {tiles.length > 0 && (
-        <section aria-label="Ringkasan" className="tiles">
-          {tiles.map((t) => (
-            <div key={t.label} className="tile">
-              <span className="tile-n">{t.n}</span>
-              <span className="tile-l">{t.label}</span>
-            </div>
-          ))}
+      {counts && (
+        <section aria-label="Ringkasan" className="stats">
+          <div><span>Kelas</span><b>{counts.kelas}</b></div>
+          <div><span>Siswa</span><b>{counts.siswa}</b></div>
+          <div><span>Pengguna</span><b>{counts.pengguna}</b></div>
         </section>
       )}
 
@@ -84,14 +85,35 @@ export default async function Home() {
         </p>
       )}
 
+      {mine.length > 0 && (
+        <section className="card" aria-labelledby="nilai-saya">
+          <h2 id="nilai-saya">Nilai yang Anda isi <span className="count">{mine.length}</span></h2>
+          <ol className="answers">
+            {mine.map((x) => (
+              <li key={`${x.class_id}:${x.subject_id}`}>
+                <Link href={`/penilaian/${x.class_id}/${x.subject_id}`}>
+                  <strong>{x.class_name}</strong>
+                  <span className="answers-who">{x.subject_name}<small>{x.total > 0 ? `${x.filled} dari ${x.total} nilai terisi` : 'Belum ada kolom penilaian'}</small></span>
+                  <span className="bar" aria-hidden="true"><i style={{ width: `${percent(x.filled, x.total)}%` }} /></span>
+                  <span className="answers-n">{percent(x.filled, x.total)}%</span>
+                  <StatusMark status={x.final ? 'published' : 'draft'}>{x.final ? 'Final' : 'Draf'}</StatusMark>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       {links.length > 0 && (
         <section aria-labelledby="mulai">
           <h2 id="mulai" className="sectionhead">Mulai dari sini</h2>
           <div className="linkgrid">
             {links.map((n) => (
-              <Link key={n.href} href={n.href} className="linkcard">
+              <Link key={n.href} href={n.href} className="card linkcard">
+                <span className="navbubble"><Icon name={n.icon} /></span>
                 <strong>{n.label}</strong>
                 <span>{HINT[n.href] ?? ''}</span>
+                <Icon name="arrow" />
               </Link>
             ))}
           </div>

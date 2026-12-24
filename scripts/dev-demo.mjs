@@ -19,7 +19,7 @@ const env = {
   PG_POOL_MAX: '1',                       // PGlite hanya melayani satu koneksi
   SESSION_SECRET: process.env.SESSION_SECRET ?? 'dev-only-secret-tidak-untuk-produksi-0123456789',
   REDIS_URL: process.env.REDIS_URL ?? 'redis://127.0.0.1:6399', // tanpa Redis: otorisasi jalan tanpa cache
-  DEV_AUTH_BYPASS: '1',
+  DEV_AUTH_BYPASS: process.env.DEV_AUTH_BYPASS ?? '1', // 0 = lewat halaman masuk sungguhan
   DEV_AUTH_USER: process.env.DEV_AUTH_USER ?? 'operator@demo.id',
 };
 
@@ -31,7 +31,11 @@ for (const script of ['migrate.mjs', 'seed-dev.mjs']) {
   if (code !== 0) { await server.stop(); process.exit(code ?? 1); }
 }
 
-console.log('\n→ Membuka http://localhost:3000 (login dilewati; ganti peran lewat "Lihat sebagai" di topbar)\n');
+// PGlite = satu sesi bersama: mulai di sini aplikasi berjalan sebagai app_user seperti produksi, jadi RLS antar sekolah berlaku.
+await db.exec('SET ROLE app_user');
+console.log(`\n→ Membuka http://localhost:3000 (${env.DEV_AUTH_BYPASS === '1'
+  ? 'login dilewati; ganti peran lewat "Lihat sebagai" di topbar'
+  : 'masuk dengan guru@demo.id, kata sandi Password123!'})\n`);
 const next = spawn(process.execPath, [path.join(root, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev'], { env, stdio: 'inherit' });
 
 const stop = async () => { next.kill(); await server.stop(); await db.close(); process.exit(0); };

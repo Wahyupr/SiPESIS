@@ -1,8 +1,9 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { Icon } from './icon';
 
-/** Tombol ☰ + latar gelap untuk membuka sidebar sebagai laci di layar < 1024px. */
+/** Tombol menu + latar gelap untuk membuka sidebar sebagai laci di layar < 1024px. */
 export function MenuButton() {
   const [open, setOpen] = useState(false);
   const path = usePathname();
@@ -19,11 +20,8 @@ export function MenuButton() {
   return (
     <>
       <button type="button" className="iconbtn menubtn" aria-controls="sidebar" aria-expanded={open}
-              aria-label={open ? 'Tutup menu' : 'Buka menu'} onClick={() => setOpen(!open)}>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-             strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-      </button>
-      {open && <div className="navscrim" aria-hidden="true" onClick={() => setOpen(false)} />}
+              aria-label={open ? 'Tutup menu' : 'Buka menu'} onClick={() => setOpen(!open)}><Icon name={open ? 'close' : 'menu'} size={20} /></button>
+      <div className="navscrim" aria-hidden="true" onClick={() => setOpen(false)} />
     </>
   );
 }

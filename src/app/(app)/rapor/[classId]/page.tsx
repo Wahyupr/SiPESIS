@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
+import { percent } from '@/lib/activity';
 import { withTenant } from '@/lib/db';
 import { getSession } from '@/lib/auth/session';
 import { guardPage } from '@/lib/rbac/guard';
@@ -7,7 +8,12 @@ import { can } from '@/lib/rbac/policy';
 import { isUuid } from '@/lib/action-runner';
 import { loadRapor, readiness } from '@/lib/report-data';
 import { STATUS_LABEL, type ReportStatus } from '@/lib/report';
+import { ActionForm } from '@/components/action-form';
+import { StatusMark } from '@/components/bubbles';
 import { Flash } from '@/components/flash';
+import { Icon } from '@/components/icon';
+import { PageHead } from '@/components/page-head';
+import { PendingButton } from '@/components/pending-button';
 import { approveReports, publishReports, returnReports, saveExtras, submitReports } from '../actions';
 
 export default async function RaporKelasPage({ params, searchParams }: {
@@ -45,68 +51,88 @@ export default async function RaporKelasPage({ params, searchParams }: {
     <input type="hidden" name="back" value={`/rapor/${classId}`} />
   </>);
 
+  const avg = (id: string) => {
+    const got = r.subjects.map((m) => r.results.get(`${id}:${m.id}`)?.score).filter((v): v is number => v != null);
+    return got.length ? (got.reduce((x, y) => x + y, 0) / got.length).toLocaleString('id-ID', { maximumFractionDigits: 1 }) : '—';
+  };
+
   return (
     <>
       <Flash ok={ok} err={err} />
-      <div>
-        <Link href="/rapor" className="muted">← Semua kelas</Link>
-        <h1 style={{ marginTop: 6 }}>Rapor {r.class_name}</h1>
-        <span className="muted">{r.year} semester {r.semester} · Wali kelas: {r.wali ?? 'belum ditetapkan'}</span>
-      </div>
+      <PageHead title={`Rapor ${r.class_name}`} back={{ href: '/rapor', label: 'Semua kelas' }}
+                actions={canPrint && <Link className="btn" href={`/rapor/${classId}/cetak`}><Icon name="print" />Cetak semua</Link>}>
+        {r.year} semester {r.semester}. Wali kelas: {r.wali ?? 'belum ditetapkan'}.
+      </PageHead>
 
-      <section className="card status" aria-label="Status rapor">
-        <span>
-          {(Object.keys(n) as ReportStatus[]).filter((k) => n[k] > 0).map((k) => (
-            <span key={k} className={k === 'draft' ? 'pill warn' : 'pill'}>{STATUS_LABEL[k]}: {n[k]} siswa</span>
-          ))}
-          {r.students.length === 0 && <span className="muted">Kelas ini belum punya siswa.</span>}
-        </span>
-        <div className="row">
-          {canSubmit && (
-            <form action={submitReports}>{ids}
-              <button className="btn primary" type="submit" disabled={!!blocker}>Ajukan ke kepala sekolah</button>
-            </form>
-          )}
-          {canApprove && <form action={approveReports}>{ids}<button className="btn primary" type="submit">Setujui rapor</button></form>}
-          {canPublish && <form action={publishReports}>{ids}<button className="btn primary" type="submit">Terbitkan ke siswa &amp; orang tua</button></form>}
-          {canPrint && <Link className="btn" href={`/rapor/${classId}/cetak`}>Cetak semua</Link>}
-        </div>
-        {canSubmit && blocker && <p className="muted" style={{ margin: 0, width: '100%' }}>Belum bisa diajukan: {blocker}.</p>}
+      <section className="card">
+        <h2>Alur rapor</h2>
+        {r.students.length === 0 ? <p className="emptynote">Kelas ini belum punya siswa.</p> : (
+          <ol className="steps" aria-label="Jumlah rapor per status">
+            {(Object.keys(n) as ReportStatus[]).map((k) => (
+              <li key={k} style={{ '--p': `${percent(n[k], r.students.length)}%` } as React.CSSProperties}><StatusMark status={k} /><b>{n[k]}</b><small>siswa</small></li>
+            ))}
+          </ol>
+        )}
+        {(canSubmit || canApprove || canPublish) && (
+          <div className="row">
+            {canSubmit && <ActionForm action={submitReports}>{ids}<PendingButton pendingText="Mengajukan…" disabled={!!blocker}>Ajukan ke kepala sekolah</PendingButton></ActionForm>}
+            {canApprove && <ActionForm action={approveReports}>{ids}<PendingButton pendingText="Menyetujui…">Setujui rapor</PendingButton></ActionForm>}
+            {canPublish && (
+              <ActionForm action={publishReports}>{ids}
+                <PendingButton pendingText="Menerbitkan…" confirm={`Terbitkan ${n.approved} rapor ke siswa dan orang tua? Mereka langsung bisa membukanya.`}>Terbitkan ke siswa dan orang tua</PendingButton>
+              </ActionForm>
+            )}
+            {canSubmit && blocker && <p className="hint">Belum bisa diajukan: {blocker}.</p>}
+          </div>
+        )}
         {canReturn && (
-          <form action={returnReports} className="row" style={{ width: '100%' }}>
-            {ids}
-            <label className="field grow">Alasan mengembalikan ke wali kelas
-              <input name="reason" minLength={5} maxLength={300} required placeholder="mis. nilai PAS Matematika perlu dicek ulang" />
-            </label>
-            <button className="btn danger" type="submit">Kembalikan</button>
-          </form>
+          <details className="fold">
+            <summary>Kembalikan ke wali kelas</summary>
+            <ActionForm action={returnReports} className="row">
+              {ids}
+              <label className="field grow">Alasan
+                <input name="reason" minLength={5} maxLength={300} required placeholder="mis. nilai PAS Matematika perlu dicek ulang" />
+              </label>
+              <PendingButton className="btn danger" pendingText="Mengembalikan…">Kembalikan</PendingButton>
+            </ActionForm>
+          </details>
         )}
       </section>
 
       <section className="card">
-        <h2>Mata pelajaran <span className="count">{r.subjects.length}</span></h2>
+        <h2>Leger nilai akhir <span className="count">{r.students.length}</span></h2>
         <div className="scroll">
-          <table className="table">
-            <thead><tr><th>Mata pelajaran</th><th>Guru</th><th>Nilai</th></tr></thead>
-            <tbody>
-              {r.subjects.length === 0 && <tr><td colSpan={3} className="muted">Belum ada mata pelajaran di kelas ini.</td></tr>}
+          <table className="table grades ledger">
+            <thead><tr>
+              <th>Nama siswa</th>
               {r.subjects.map((m) => (
-                <tr key={m.id}>
-                  <td>{can(ctx, 'grade:read', { ...res, subjectId: m.id }) ? <Link href={`/penilaian/${classId}/${m.id}`}>{m.name}</Link> : m.name}</td>
-                  <td data-label="Guru">{m.teacher ?? <span className="muted">—</span>}</td>
-                  <td data-label="Nilai">{m.final ? <span className="pill">Final</span> : <span className="pill warn">Draf</span>}</td>
+                <th key={m.id} title={m.teacher ? `Guru: ${m.teacher}` : undefined}>
+                  {can(ctx, 'grade:read', { ...res, subjectId: m.id }) ? <Link href={`/penilaian/${classId}/${m.id}`}>{m.name}</Link> : m.name}
+                  <StatusMark status={m.final ? 'published' : 'draft'}>{m.final ? 'Final' : 'Draf'}</StatusMark>
+                </th>
+              ))}
+              <th>Rata-rata</th>
+            </tr></thead>
+            <tbody>
+              {r.students.length === 0 && <tr><td colSpan={r.subjects.length + 2} className="emptycell">Kelas ini belum punya siswa.</td></tr>}
+              {r.students.map((s, i) => (
+                <tr key={s.id}>
+                  <td><span className="no">{i + 1}</span><Link href={`/rapor/${classId}/${s.id}`}>{s.full_name}</Link></td>
+                  {r.subjects.map((m) => <td key={m.id} data-label={m.name}>{r.results.get(`${s.id}:${m.id}`)?.score ?? <span className="muted">—</span>}</td>)}
+                  <td data-label="Rata-rata"><b>{avg(s.id)}</b></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        <p className="hint">Klik nama siswa untuk membuka rapornya. Nilai akhir = rata-rata berbobot semua kolom penilaian mapel, dibulatkan.</p>
       </section>
 
       {canExtras && (
-        <form action={saveExtras} className="card">
+        <ActionForm action={saveExtras} className="card">
           {ids}
-          <h2>Kehadiran &amp; catatan wali kelas</h2>
-          <p className="muted" style={{ margin: 0 }}>Jumlah hari tidak hadir selama semester ini. Rapor yang sudah diajukan tidak bisa diubah.</p>
+          <h2>Kehadiran dan catatan wali kelas</h2>
+          <p className="hint">Jumlah hari tidak hadir selama semester ini. Rapor yang sudah diajukan tidak bisa diubah.</p>
           <div className="scroll">
             <table className="table grades extras">
               <thead><tr><th>Nama siswa</th><th>Sakit</th><th>Izin</th><th>Tanpa ket.</th><th>Catatan wali kelas</th></tr></thead>
@@ -118,7 +144,7 @@ export default async function RaporKelasPage({ params, searchParams }: {
                     : v;
                   return (
                     <tr key={s.id}>
-                      <td><span className="muted">{i + 1}.</span> {s.full_name}</td>
+                      <td><span className="no">{i + 1}</span>{s.full_name}</td>
                       <td data-label="Sakit">{day('s', s.sick, 'Sakit')}</td>
                       <td data-label="Izin">{day('i', s.permit, 'Izin')}</td>
                       <td data-label="Tanpa ket.">{day('a', s.absent, 'Tanpa keterangan')}</td>
@@ -131,38 +157,9 @@ export default async function RaporKelasPage({ params, searchParams }: {
               </tbody>
             </table>
           </div>
-          {n.draft > 0 && <div><button className="btn primary" type="submit">Simpan kehadiran &amp; catatan</button></div>}
-        </form>
+          {n.draft > 0 && <div className="savebar"><PendingButton pendingText="Menyimpan…">Simpan kehadiran dan catatan</PendingButton></div>}
+        </ActionForm>
       )}
-
-      <section className="card">
-        <h2>Leger nilai akhir <span className="count">{r.students.length}</span></h2>
-        <p className="muted" style={{ margin: 0 }}>Nilai akhir = rata-rata berbobot semua kolom penilaian mapel, dibulatkan. Mapel bertanda draf belum final.</p>
-        <div className="scroll">
-          <table className="table grades">
-            <thead><tr>
-              <th>Nama siswa</th>
-              {r.subjects.map((m) => <th key={m.id}>{m.name}{!m.final && <small>draf</small>}</th>)}
-              <th>Rata-rata</th><th />
-            </tr></thead>
-            <tbody>
-              {r.students.length === 0 && <tr><td colSpan={r.subjects.length + 3} className="muted">Kelas ini belum punya siswa.</td></tr>}
-              {r.students.map((s, i) => {
-                const scores = r.subjects.map((m) => r.results.get(`${s.id}:${m.id}`)?.score ?? null);
-                const got = scores.filter((v): v is number => v != null);
-                return (
-                  <tr key={s.id}>
-                    <td><span className="muted">{i + 1}.</span> {s.full_name}</td>
-                    {scores.map((v, j) => <td key={r.subjects[j]!.id} data-label={r.subjects[j]!.name}>{v ?? <span className="muted">—</span>}</td>)}
-                    <td data-label="Rata-rata">{got.length ? (got.reduce((a, b) => a + b, 0) / got.length).toLocaleString('id-ID', { maximumFractionDigits: 1 }) : '—'}</td>
-                    <td className="actions"><Link href={`/rapor/${classId}/${s.id}`}>Lihat rapor</Link></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
     </>
   );
 }

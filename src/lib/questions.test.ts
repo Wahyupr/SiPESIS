@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanGenerated } from './questions.ts';
+import { cleanGenerated, gradesFor } from './questions.ts';
 
 test('pilihan ganda: soal utuh diterima, yang rusak dibuang', () => {
   const raw = [
@@ -28,4 +28,9 @@ test('esai: pilihan diabaikan, kunci jawaban opsional, jumlah dibatasi', () => {
     { body: 'Soal kedua', options: null, correct: null, answer: null },
   ]);
   assert.deepEqual(cleanGenerated({ soal: [] }, 'esai', 5), []);
+});
+
+test('tingkat kelas menurut jenjang sekolah', () => {
+  for (const level of ['SMP', 'MTS']) assert.deepEqual(gradesFor(level), [7, 8, 9], level);
+  for (const level of ['SMA', 'MA', 'SMK']) assert.deepEqual(gradesFor(level), [10, 11, 12], level);
 });

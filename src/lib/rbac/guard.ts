@@ -10,12 +10,17 @@ import type { AuthzContext, Permission, ResourceRef } from './types';
 
 export class AuthzError extends Error {
   constructor(
-    public readonly code: 'UNAUTHENTICATED' | 'MFA_REQUIRED' | 'FORBIDDEN',
+    public readonly code: 'UNAUTHENTICATED' | 'MFA_REQUIRED' | 'PASSWORD_CHANGE_REQUIRED' | 'FORBIDDEN',
     message?: string,
   ) {
     super(message ?? code);
   }
 }
+
+/** Halaman tujuan untuk tiap alasan penolakan. */
+export const GATE: Record<AuthzError['code'], string> = {
+  UNAUTHENTICATED: '/login', MFA_REQUIRED: '/mfa', PASSWORD_CHANGE_REQUIRED: '/ganti-sandi', FORBIDDEN: '/forbidden',
+};
 
 /** Aksi yang butuh data hak terbaru (tanpa cache Redis). */
 const SENSITIVE: ReadonlySet<Permission> = new Set([
@@ -26,7 +31,8 @@ const SENSITIVE: ReadonlySet<Permission> = new Set([
 const loadOncePerRequest = cache((userId: string, schoolId: string, mfaVerified: boolean) =>
   loadAuthz(userId, schoolId, { mfaVerified }));
 
-export async function getAuthz(opts: { fresh?: boolean } = {}): Promise<AuthzContext> {
+/** `tempPassword: true` = boleh dengan kata sandi sementara; hanya untuk aksi yang menggantinya. */
+export async function getAuthz(opts: { fresh?: boolean; tempPassword?: boolean } = {}): Promise<AuthzContext> {
   const session = await getSession();
   if (!session) throw new AuthzError('UNAUTHENTICATED');
 
@@ -35,6 +41,7 @@ export async function getAuthz(opts: { fresh?: boolean } = {}): Promise<AuthzCon
     : await loadOncePerRequest(session.userId, session.schoolId, session.mfaVerified);
   if (!ctx) throw new AuthzError('UNAUTHENTICATED');
   if (mfaRequired(ctx)) throw new AuthzError('MFA_REQUIRED');
+  if (session.mustChangePassword && !opts.tempPassword) throw new AuthzError('PASSWORD_CHANGE_REQUIRED');
   return ctx;
 }
 
@@ -74,11 +81,7 @@ export async function guardPage(
   try {
     return permission ? await requirePermission(permission, resource) : await getAuthz();
   } catch (e) {
-    if (e instanceof AuthzError) {
-      if (e.code === 'UNAUTHENTICATED') redirect('/login');
-      if (e.code === 'MFA_REQUIRED') redirect('/mfa');
-      redirect('/forbidden');
-    }
+    if (e instanceof AuthzError) redirect(GATE[e.code]);
     throw e;
   }
 }

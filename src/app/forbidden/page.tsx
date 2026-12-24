@@ -1,13 +1,14 @@
 import Link from 'next/link';
+import { AuthShell } from '@/components/auth-shell';
 
 export default function Forbidden() {
   return (
-    <main className="center">
-      <div className="card">
+    <AuthShell words={['AKSES DITOLAK']}>
+      <header>
         <h1>Akses ditolak</h1>
-        <p className="muted">Peran Anda tidak memiliki hak untuk membuka halaman atau data ini. Percobaan ini dicatat.</p>
-        <Link className="btn" href="/">Kembali ke beranda</Link>
-      </div>
-    </main>
+        <p className="lede">Peran Anda tidak memiliki hak untuk membuka halaman atau data ini. Percobaan ini dicatat.</p>
+      </header>
+      <Link className="btn primary big" href="/">Kembali ke beranda</Link>
+    </AuthShell>
   );
 }

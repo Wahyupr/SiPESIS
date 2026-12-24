@@ -4,8 +4,8 @@ export type QuestionType = 'pilihan_ganda' | 'esai';
 export const LETTERS = ['A', 'B', 'C', 'D', 'E'];
 export const MAX_AI_QUESTIONS = 20;
 
-/** Tingkat kelas yang ditawarkan menurut jenjang sekolah; SMA/MA memakai 5 pilihan jawaban, SMP/MTs 4. */
-export const gradesFor = (level: string) => (level === 'SMA' || level === 'MA' ? [10, 11, 12] : [7, 8, 9]);
+/** Tingkat kelas yang ditawarkan menurut jenjang sekolah; SMA/MA/SMK memakai 5 pilihan jawaban, SMP/MTs 4. */
+export const gradesFor = (level: string) => (level === 'SMP' || level === 'MTS' ? [7, 8, 9] : [10, 11, 12]);
 export const optionCountFor = (grade: number) => (grade >= 10 ? 5 : 4);
 
 export interface CleanQuestion { body: string; options: string[] | null; correct: number | null; answer: string | null }

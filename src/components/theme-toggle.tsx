@@ -1,19 +1,24 @@
 'use client';
+import { Icon } from './icon';
 
-/** Tombol terang/gelap ala header NextAdmin; nilai disimpan di localStorage. */
+/** Ganti tampilan lewat `flip`; yang baru membuka dari `from` seperti bulatan yang melebar. */
+export function lens(from: Element, flip: () => void) {
+  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return flip();
+  const el = document.documentElement;
+  const r = from.getBoundingClientRect();
+  el.style.setProperty('--vx', `${r.left + r.width / 2}px`);
+  el.style.setProperty('--vy', `${r.top + r.height / 2}px`);
+  el.dataset.vt = 'theme';
+  document.startViewTransition(flip).finished.finally(() => { delete el.dataset.vt; });
+}
+
+/** Tombol terang/gelap; pilihannya disimpan di localStorage. */
 export function ThemeToggle() {
-  const toggle = () => {
+  const toggle = (e: React.MouseEvent) => lens(e.currentTarget, () => {
     const el = document.documentElement;
     const dark = el.dataset.theme !== 'dark';
     if (dark) el.dataset.theme = 'dark'; else delete el.dataset.theme;
     try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch {}
-  };
-  return (
-    <button type="button" className="iconbtn" onClick={toggle} aria-label="Ganti tema terang/gelap" title="Ganti tema">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
-           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z" />
-      </svg>
-    </button>
-  );
+  });
+  return <button type="button" className="iconbtn" onClick={toggle} aria-label="Ganti terang/gelap" title="Ganti terang/gelap"><Icon name="theme" size={20} /></button>;
 }

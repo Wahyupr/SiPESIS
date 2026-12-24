@@ -6,7 +6,7 @@ import { audit, requireSchoolPermission } from '@/lib/rbac/guard';
 import { need, onUnique, runAction, str, uuid, isUuid, UserError } from '@/lib/action-runner';
 import type { AuthzContext } from '@/lib/rbac/types';
 import { MAX_IMPORT_ROWS, readStudentSheet, type StudentRow } from '@/lib/excel';
-import { nextClassName } from '@/lib/promotion';
+import { parsePlan } from '@/lib/promotion';
 
 const BASE = '/admin/data';
 const perm = () => requireSchoolPermission('master_data:manage');
@@ -84,6 +84,13 @@ export async function deleteYear(fd: FormData) {
 /** Satu nama, atau banyak dipisah koma / baris baru ("Matematika, IPA, IPS"). */
 const splitNames = (v: string) => [...new Set(v.split(/[\n,;]/).map((x) => x.trim().replace(/\s+/g, ' ')).filter(Boolean))];
 
+/** Satu nama saja. Koma ditolak karena di formulir tambah dan impor koma berarti pemisah. */
+const oneName = (fd: FormData, k: string) => {
+  const v = str(fd, k).replace(/\s+/g, ' ');
+  need(!/[,;]/.test(v), 'Nama tidak boleh memakai koma atau titik koma');
+  return v;
+};
+
 export async function createSubject(fd: FormData) {
   await runAction(fd, `${BASE}/mapel`, async () => {
     const ctx = await perm();
@@ -98,6 +105,24 @@ export async function createSubject(fd: FormData) {
     await audit(ctx, 'master.subject_created', 'subject', undefined, { names: added });
     const skip = names.length - added.length;
     return `${added.length === 1 ? `Mapel ${added[0]}` : `${added.length} mapel`} ditambahkan${skip ? `, ${skip} sudah ada` : ''}`;
+  });
+}
+
+export async function updateSubject(fd: FormData) {
+  await runAction(fd, `${BASE}/mapel`, async () => {
+    const ctx = await perm();
+    const id = uuid(fd, 'subjectId');
+    const name = oneName(fd, 'name');
+    need(name.length >= 2 && name.length <= 80, 'Nama mapel 2–80 karakter');
+    const old = await withTenant(ctx.schoolId, async (q) => {
+      const s = (await q.query<{ name: string }>('SELECT name FROM subjects WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      need(s, 'Mapel tidak ditemukan');
+      try { await q.query('UPDATE subjects SET name = $2 WHERE id = $1', [id, name]); }
+      catch (e) { return onUnique(e, `Mapel ${name} sudah ada`); }
+      return s;
+    });
+    await audit(ctx, 'master.subject_updated', 'subject', id, { from: old, to: { name } });
+    return `Mapel ${name} disimpan`;
   });
 }
 
@@ -177,6 +202,26 @@ export async function createClass(fd: FormData) {
     await audit(ctx, 'master.class_created', 'class', undefined, { names: added, level });
     const skip = names.length - added.length;
     return `${added.length === 1 ? `Kelas ${added[0]}` : `${added.length} kelas`} ditambahkan${skip ? `, ${skip} sudah ada` : ''}`;
+  });
+}
+
+export async function updateClass(fd: FormData) {
+  await runAction(fd, `${BASE}/kelas`, async () => {
+    const ctx = await perm();
+    const id = uuid(fd, 'classId');
+    const name = oneName(fd, 'name');
+    const level = Number(str(fd, 'gradeLevel'));
+    need(name.length >= 1 && name.length <= 40, 'Nama kelas 1–40 karakter');
+    need(Number.isInteger(level) && level >= 1 && level <= 12, 'Tingkat harus 1–12');
+    const old = await withTenant(ctx.schoolId, async (q) => {
+      const c = (await q.query<{ name: string; level: number }>('SELECT name, grade_level AS level FROM classes WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      need(c, 'Kelas tidak ditemukan');
+      try { await q.query('UPDATE classes SET name = $2, grade_level = $3 WHERE id = $1', [id, name, level]); }
+      catch (e) { return onUnique(e, `Kelas ${name} sudah ada di tahun ajaran ini`); }
+      return c;
+    });
+    await audit(ctx, 'master.class_updated', 'class', id, { from: old, to: { name, level } });
+    return `Kelas ${name} disimpan`;
   });
 }
 
@@ -365,6 +410,26 @@ export async function importStudents(fd: FormData) {
   });
 }
 
+export async function updateStudent(fd: FormData) {
+  await runAction(fd, `${BASE}/siswa`, async () => {
+    const ctx = await perm();
+    const id = uuid(fd, 'studentId');
+    const name = str(fd, 'fullName').replace(/\s+/g, ' ');
+    const nisn = str(fd, 'nisn') || null;
+    need(name.length >= 2 && name.length <= 120, 'Nama 2–120 karakter');
+    need(!nisn || NISN.test(nisn), 'NISN harus berupa angka (5–20 digit)');
+    const old = await withTenant(ctx.schoolId, async (q) => {
+      const s = (await q.query<{ name: string; nisn: string | null }>('SELECT full_name AS name, nisn FROM students WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      need(s, 'Siswa tidak ditemukan');
+      try { await q.query('UPDATE students SET full_name = $2, nisn = $3 WHERE id = $1', [id, name, nisn]); }
+      catch (e) { return onUnique(e, 'NISN itu sudah dipakai siswa lain'); }
+      return s;
+    });
+    await audit(ctx, 'master.student_updated', 'student', id, { from: old, to: { name, nisn } });
+    return `Data ${name} disimpan`;
+  });
+}
+
 export async function deleteStudent(fd: FormData) {
   await runAction(fd, `${BASE}/siswa`, async () => {
     const ctx = await perm();
@@ -381,61 +446,61 @@ export async function deleteStudent(fd: FormData) {
 }
 
 // ---------------- Kenaikan kelas ----------------
-/** Pindahkan anggota kelas tahun asal ke kelas tahun tujuan. Siswa yang sudah punya kelas di tujuan dilewati, jadi aman diulang. */
+/**
+ * Menempatkan siswa tahun asal ke kelas tahun tujuan sesuai rencana per siswa (lihat kenaikan/planner.tsx): naik, menyebar
+ * ke beberapa kelas, atau tinggal kelas. Siswa yang sudah punya kelas di tujuan dilewati, jadi aman diulang.
+ */
 export async function promoteClasses(fd: FormData) {
   await runAction(fd, `${BASE}/kenaikan`, async () => {
     const ctx = await perm();
     const fromId = uuid(fd, 'from');
     const toId = uuid(fd, 'to');
     need(fromId !== toId, 'Tahun asal dan tujuan harus berbeda');
-    const srcIds = [...new Set(fd.getAll('src').map(String))];
-    const stay = [...new Set(fd.getAll('stay').map(String))];
-    need(srcIds.length <= 300 && srcIds.every(isUuid) && stay.length <= 5000 && stay.every(isUuid), 'Data tidak valid');
+    const plan = parsePlan(str(fd, 'plan'));
+    if (!plan) throw new UserError('Rencana kenaikan tidak valid. Muat ulang halaman lalu coba lagi.');
+    need(plan.moves.length > 0, 'Belum ada siswa yang ditempatkan');
     const r = await withTenant(ctx.schoolId, async (q) => {
-      const years = (await q.query<{ label: string }>('SELECT label FROM academic_years WHERE id = ANY($1::uuid[])', [[fromId, toId]])).rows;
+      // Kunci kedua tahun: dua proses bersamaan tidak boleh menempatkan siswa yang sama dua kali.
+      const years = (await q.query<{ label: string }>(
+        'SELECT label FROM academic_years WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[fromId, toId]])).rows;
       need(years.length === 2, 'Tahun ajaran tidak ditemukan');
-      const step = years[0].label === years[1].label ? 0 : 1; // tahun yang sama = pindah semester
-      const classes = (await q.query<{ id: string; name: string; grade_level: number }>(
-        'SELECT id, name, grade_level FROM classes WHERE academic_year_id = $1 AND id = ANY($2::uuid[]) ORDER BY grade_level, name',
-        [fromId, srcIds])).rows;
+      const sameYear = years[0].label === years[1].label; // pindah semester: tidak ada istilah tinggal kelas
       const targets = (await q.query<{ id: string; name: string }>('SELECT id, name FROM classes WHERE academic_year_id = $1', [toId])).rows;
-      const src: string[] = [], dst: string[] = [];
-      let created = 0;
-      for (const c of classes) {
-        const v = str(fd, `dst_${c.id}`);
-        if (!v) continue; // lulus / tidak dipindah
-        let to = targets.find((t) => t.id === v)?.id;
-        if (v === 'new') {
-          const name = nextClassName(c.name, c.grade_level, step);
-          need(name, `Nama kelas tujuan untuk ${c.name} tidak bisa ditebak. Buat kelasnya dulu di halaman Kelas.`);
-          to = targets.find((t) => t.name.toLowerCase() === name!.toLowerCase())?.id;
-          if (!to) {
-            to = (await q.query<{ id: string }>(
-              `INSERT INTO classes (school_id, academic_year_id, name, grade_level) VALUES ($1, $2, $3, $4) RETURNING id`,
-              [ctx.schoolId, toId, name, c.grade_level + step])).rows[0].id;
-            targets.push({ id: to, name: name! });
-            created++;
-          }
+      const ids = new Map(targets.map((t) => [t.id, t.id]));
+      const created: string[] = [];
+      for (const c of plan.create) {
+        let id = targets.find((t) => t.name.toLowerCase() === c.name.toLowerCase())?.id;
+        if (!id) {
+          id = (await q.query<{ id: string }>(
+            'INSERT INTO classes (school_id, academic_year_id, name, grade_level) VALUES ($1, $2, $3, $4) RETURNING id',
+            [ctx.schoolId, toId, c.name, c.level])).rows[0].id;
+          targets.push({ id, name: c.name });
+          created.push(c.name);
         }
-        need(to, `Kelas tujuan untuk ${c.name} tidak valid. Muat ulang halaman.`);
-        src.push(c.id);
-        dst.push(to!);
+        ids.set(c.key, id);
       }
-      need(src.length > 0, 'Pilih kelas tujuan untuk minimal satu kelas');
-      const moved = (await q.query(
-        `INSERT INTO class_members (class_id, student_id)
-         SELECT DISTINCT ON (m.student_id) t.dst, m.student_id
-           FROM unnest($1::uuid[], $2::uuid[]) AS t(src, dst)
-           JOIN class_members m ON m.class_id = t.src
-          WHERE m.student_id <> ALL($3::uuid[])
-            AND NOT EXISTS (SELECT 1 FROM class_members x JOIN classes c ON c.id = x.class_id
-                             WHERE x.student_id = m.student_id AND c.academic_year_id = $4)
-          ORDER BY m.student_id
-         ON CONFLICT DO NOTHING`, [src, dst, stay, toId])).rowCount ?? 0;
-      return { moved, created, classes: src.length };
+      need(plan.moves.every(([, t]) => ids.has(t)), 'Kelas tujuan sudah berubah. Muat ulang halaman lalu coba lagi.');
+      // Hanya siswa yang benar-benar ada di tahun asal; level_from dipakai untuk mengenali yang tinggal kelas.
+      const placed = (await q.query<{ name: string; kelas: string; stayed: boolean }>(
+        `WITH src AS (
+           SELECT DISTINCT ON (t.s) t.s, t.c, c.grade_level AS level_from
+             FROM unnest($1::uuid[], $2::uuid[]) AS t(s, c)
+             JOIN class_members m ON m.student_id = t.s
+             JOIN classes c ON c.id = m.class_id AND c.academic_year_id = $3
+            WHERE NOT EXISTS (SELECT 1 FROM class_members x JOIN classes k ON k.id = x.class_id
+                               WHERE x.student_id = t.s AND k.academic_year_id = $4)
+            ORDER BY t.s, c.grade_level DESC),
+         ins AS (INSERT INTO class_members (class_id, student_id) SELECT c, s FROM src RETURNING student_id)
+         SELECT s.full_name AS name, k.name AS kelas, k.grade_level <= src.level_from AS stayed
+           FROM ins JOIN src ON src.s = ins.student_id JOIN students s ON s.id = src.s JOIN classes k ON k.id = src.c
+          ORDER BY s.full_name`,
+        [plan.moves.map((m) => m[0]), plan.moves.map((m) => ids.get(m[1])!), fromId, toId])).rows;
+      need(placed.length > 0, 'Semua siswa itu sudah punya kelas di tahun tujuan');
+      return { placed: placed.length, created, stayed: sameYear ? [] : placed.filter((p) => p.stayed).map(({ name, kelas }) => ({ name, kelas })) };
     });
-    await audit(ctx, 'master.classes_promoted', 'academic_year', toId, { from: fromId, ...r, stay: stay.length });
-    return `${r.moved} siswa dari ${r.classes} kelas dipindahkan${r.created ? `, ${r.created} kelas baru dibuat` : ''}` +
-      `${stay.length ? `, ${stay.length} siswa tinggal kelas belum ditempatkan` : ''}`;
+    await audit(ctx, 'master.classes_promoted', 'academic_year', toId, { from: fromId, ...r });
+    const skip = plan.moves.length - r.placed;
+    return `${r.placed} siswa ditempatkan${r.stayed.length ? `, ${r.stayed.length} di antaranya tinggal kelas` : ''}`
+      + `${r.created.length ? `, ${r.created.length} kelas baru dibuat` : ''}${skip ? `, ${skip} dilewati karena sudah punya kelas` : ''}`;
   });
 }

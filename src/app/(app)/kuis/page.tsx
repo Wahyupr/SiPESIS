@@ -1,7 +1,12 @@
 import Link from 'next/link';
 import { withTenant } from '@/lib/db';
 import { guardPage } from '@/lib/rbac/guard';
+import { ActionForm } from '@/components/action-form';
 import { Flash } from '@/components/flash';
+import { Icon } from '@/components/icon';
+import { Modal } from '@/components/modal';
+import { PageHead } from '@/components/page-head';
+import { PendingButton } from '@/components/pending-button';
 import { createQuiz, deleteQuiz } from './actions';
 
 export default async function KuisPage({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
@@ -18,46 +23,39 @@ export default async function KuisPage({ searchParams }: { searchParams: Promise
 
   return (
     <>
-      <header className="pagehead">
-        <h1>Kuis kelas</h1>
-        <p className="lede" style={{ marginBottom: 0 }}>
-          Kuis seru satu kelas bareng-bareng di satu layar (proyektor), tanpa HP dan tanpa PIN. Hasilnya tidak masuk nilai.
-        </p>
-      </header>
+      <PageHead title="Kuis kelas" actions={(
+        <Modal label="Buat kuis" title="Buat kuis baru">
+          <ActionForm action={createQuiz} className="stack">
+            <label className="field">Judul kuis<input name="title" placeholder="Kuis Pecahan Kelas VII" maxLength={120} required autoComplete="off" /></label>
+            <PendingButton pendingText="Membuat…">Buat dan tambah soal</PendingButton>
+          </ActionForm>
+        </Modal>
+      )}>
+        Kuis satu kelas bareng-bareng di satu layar proyektor, tanpa HP dan tanpa PIN. Hasilnya tidak masuk nilai.
+      </PageHead>
       <Flash ok={ok} err={err} />
 
-      <section className="card scroll">
-        <h2>Kuis saya</h2>
-        <table className="table">
-          <thead><tr><th>Judul</th><th>Soal</th><th>Dibuat</th><th></th></tr></thead>
-          <tbody>
-            {quizzes.length === 0 && <tr><td colSpan={4} className="muted">Belum ada kuis. Buat yang pertama di bawah.</td></tr>}
-            {quizzes.map((z) => (
-              <tr key={z.id}>
-                <td><Link href={`/kuis/${z.id}`}><strong>{z.title}</strong></Link></td>
-                <td data-label="Soal">{z.soal}</td>
-                <td data-label="Dibuat" className="muted">{fmt.format(z.created_at)}</td>
-                <td className="actions">
-                  {z.soal > 0 && <Link href={`/kuis/${z.id}/main`} className="btn small primary">Main bareng</Link>}
-                  <Link href={`/kuis/${z.id}`} className="btn small">Buka</Link>
-                  <form action={deleteQuiz}>
-                    <input type="hidden" name="quizId" value={z.id} />
-                    <button className="btn small danger" type="submit" aria-label={`Hapus kuis ${z.title}`}>Hapus</button>
-                  </form>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-
-      <form action={createQuiz} className="card">
-        <h2>Buat kuis baru</h2>
-        <div className="row">
-          <label className="field">Judul kuis<input name="title" placeholder="Kuis Pecahan Kelas VII" maxLength={120} required /></label>
-          <button className="btn primary" type="submit">Buat dan tambah soal</button>
-        </div>
-      </form>
+      {quizzes.length === 0 && <p className="emptynote">Belum ada kuis. Klik “Buat kuis” untuk membuat yang pertama.</p>}
+      <div className="datagrid">
+        {quizzes.map((z) => (
+          <div key={z.id} className="card itemcard linked">
+            <div className="itemcard-top">
+              <strong><Link href={`/kuis/${z.id}`} className="stretch">{z.title}</Link></strong>
+              <div className="itemcard-tools">
+                <ActionForm action={deleteQuiz}>
+                  <input type="hidden" name="quizId" value={z.id} />
+                  <PendingButton className="btn small ghost trash" pendingText="Menghapus…" aria-label={`Hapus kuis ${z.title}`}
+                                 confirm={`Hapus kuis ${z.title}? ${z.soal > 0 ? `${z.soal} soal di dalamnya ikut terhapus.` : 'Tindakan ini tidak bisa dibatalkan.'}`}><Icon name="trash" /></PendingButton>
+                </ActionForm>
+              </div>
+            </div>
+            <span>{z.soal} soal, dibuat {fmt.format(z.created_at)}</span>
+            <div className="itemcard-foot">
+              {z.soal > 0 ? <Link href={`/kuis/${z.id}/main`} className="btn small primary"><Icon name="play" />Main bareng</Link> : 'Belum ada soal'}
+            </div>
+          </div>
+        ))}
+      </div>
     </>
   );
 }

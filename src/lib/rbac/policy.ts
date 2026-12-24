@@ -1,3 +1,4 @@
+import type { NavItem } from './routes';
 import type { AuthzContext, Permission, ResourceRef, Scope } from './types';
 
 /**
@@ -81,6 +82,14 @@ export function listFilter(ctx: AuthzContext, permission: Permission): ListFilte
       ...(has('child') ? a.childStudentIds : []),
     ],
   };
+}
+
+/** Menu sesuai hak. Siswa dan orang tua membaca nilainya lewat rapor: daftar kelas-mapel selalu kosong bagi mereka. */
+export function navFor(ctx: AuthzContext, items: NavItem[]): NavItem[] {
+  const staff = ctx.grants.some((g) => g.permission === 'grade:read' && g.scope !== 'own' && g.scope !== 'child');
+  return items
+    .filter((n) => (!n.permission || can(ctx, n.permission)) && (n.permission !== 'grade:read' || staff))
+    .map((n) => (n.permission === 'grade:read' && !can(ctx, 'grade:write') ? { ...n, label: 'Nilai siswa' } : n));
 }
 
 /** Role mana yang mewajibkan MFA tetapi belum terpenuhi (untuk memaksa halaman MFA). */

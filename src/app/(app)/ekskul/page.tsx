@@ -1,7 +1,10 @@
 import Link from 'next/link';
+import { percent } from '@/lib/activity';
 import { withTenant } from '@/lib/db';
 import { guardPage } from '@/lib/rbac/guard';
 import { listFilter } from '@/lib/rbac/policy';
+import { Icon } from '@/components/icon';
+import { PageHead } from '@/components/page-head';
 
 export default async function EkskulListPage() {
   const ctx = await guardPage('extracurricular:write');
@@ -19,26 +22,20 @@ export default async function EkskulListPage() {
 
   return (
     <>
-      <div>
-        <h1>Ekstrakurikuler</h1>
-        <span className="muted">Ekstrakurikuler binaan Anda. Anggota dan nilainya masuk ke rapor semester aktif.</span>
+      <PageHead title="Ekstrakurikuler">Anggota dan nilainya masuk ke rapor semester aktif.</PageHead>
+      {rows.length === 0 && <p className="emptynote">Anda belum ditugaskan sebagai pembina. Minta operator menugaskan di Pengguna &amp; peran.</p>}
+      <div className="datagrid">
+        {rows.map((e) => (
+          <div key={e.id} className="card itemcard linked">
+            <div className="itemcard-top"><strong><Link href={`/ekskul/${e.id}`} className="stretch">{e.name}</Link></strong></div>
+            <span>{e.members > 0 ? `${e.members} anggota` : 'Belum ada anggota'}</span>
+            <div className="itemcard-foot">
+              <span className="progress"><span className="bar" aria-hidden="true"><i style={{ width: `${percent(e.graded, e.members)}%` }} /></span><b>{e.graded}/{e.members}</b> dinilai</span>
+              <Icon name="arrow" />
+            </div>
+          </div>
+        ))}
       </div>
-      <section className="card scroll">
-        <table className="table">
-          <thead><tr><th>Ekstrakurikuler</th><th>Anggota</th><th>Sudah dinilai</th><th /></tr></thead>
-          <tbody>
-            {rows.length === 0 && <tr><td colSpan={4} className="muted">Anda belum ditugaskan sebagai pembina. Minta operator menugaskan di Pengguna &amp; peran.</td></tr>}
-            {rows.map((e) => (
-              <tr key={e.id}>
-                <td>{e.name}</td>
-                <td data-label="Anggota">{e.members}</td>
-                <td data-label="Sudah dinilai">{e.graded}/{e.members}</td>
-                <td className="actions"><Link className="btn small" href={`/ekskul/${e.id}`}>Buka</Link></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
     </>
   );
 }

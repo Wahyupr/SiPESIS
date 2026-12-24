@@ -1,9 +1,8 @@
-/** Pesan hasil aksi formulir (dari ?ok= / ?err=). */
+import { randomUUID } from 'node:crypto';
+import { Toast } from './toast';
+
+/** Pesan hasil aksi formulir (dari ?ok= / ?err=). Kunci baru tiap render server: pesan yang sama dua kali tetap muncul lagi. */
 export function Flash({ ok, err }: { ok?: string; err?: string }) {
-  return (
-    <>
-      {ok && <div className="notice ok" role="status">{ok}</div>}
-      {err && <div className="notice" role="alert">{err}</div>}
-    </>
-  );
+  const text = err ?? ok;
+  return text ? <Toast key={randomUUID()} kind={err ? 'err' : 'ok'} text={text} /> : null;
 }

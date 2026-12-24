@@ -37,8 +37,8 @@ const ask = async (q, { hidden = false } = {}) => {
 console.log('Pembuatan akun Operator pertama\n');
 const schoolName = (await ask('Nama sekolah/madrasah : ')).trim();
 if (schoolName.length < 3) fail('Nama sekolah terlalu pendek.');
-const level = (await ask('Jenjang (SMP/MTS/SMA/MA)  : ')).trim().toUpperCase();
-if (!['SMP', 'MTS', 'SMA', 'MA'].includes(level)) fail('Jenjang harus SMP, MTS, SMA, atau MA.');
+const level = (await ask('Jenjang (SMP/MTS/SMA/MA/SMK) : ')).trim().toUpperCase();
+if (!['SMP', 'MTS', 'SMA', 'MA', 'SMK'].includes(level)) fail('Jenjang harus SMP, MTS, SMA, MA, atau SMK.');
 const ident = (await ask(`${level === 'MTS' || level === 'MA' ? 'NSM' : 'NPSN'} (boleh kosong)       : `)).trim();
 const fullName = (await ask('Nama lengkap operator   : ')).trim();
 if (fullName.length < 2) fail('Nama wajib diisi.');

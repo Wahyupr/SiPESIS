@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { withTenant } from '@/lib/db';
 import { getSession } from '@/lib/auth/session';
@@ -6,7 +5,8 @@ import { guardPage } from '@/lib/rbac/guard';
 import { can } from '@/lib/rbac/policy';
 import { isUuid } from '@/lib/action-runner';
 import { loadRapor } from '@/lib/report-data';
-import { STATUS_LABEL } from '@/lib/report';
+import { StatusMark } from '@/components/bubbles';
+import { PageHead } from '@/components/page-head';
 import { PrintButton } from '@/components/print-button';
 import { RaporSheet } from '../../sheet';
 
@@ -25,14 +25,8 @@ export default async function RaporSiswaPage({ params }: { params: Promise<{ cla
 
   return (
     <>
-      <div className="pagebar noprint">
-        <div>
-          <Link href={staff ? `/rapor/${classId}` : '/rapor'} className="muted">← Kembali</Link>
-          <h1 style={{ marginTop: 6 }}>Rapor {s.full_name}</h1>
-          <span className="muted">Status: {STATUS_LABEL[s.status]}</span>
-        </div>
-        <PrintButton />
-      </div>
+      <PageHead title={`Rapor ${s.full_name}`} back={{ href: staff ? `/rapor/${classId}` : '/rapor', label: staff ? `Rapor ${r.class_name}` : 'Semua rapor' }}
+                actions={<><StatusMark status={s.status} /><PrintButton /></>} />
       <RaporSheet r={r} s={s} />
     </>
   );

@@ -17,6 +17,8 @@ export async function middleware(req: NextRequest) {
   const session = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (session) return NextResponse.next();
 
+  // Aksi formulir: dialihkan ke /login, Next hanya melihat jawaban rusak dan ketikan tidak tertolong. ActionForm mengenali teks ini.
+  if (req.headers.has('next-action')) return new NextResponse('UNAUTHENTICATED', { status: 401, headers: { 'content-type': 'text/plain' } });
   if (pathname.startsWith('/api/')) {
     return NextResponse.json({ error: 'UNAUTHENTICATED' }, { status: 401 });
   }

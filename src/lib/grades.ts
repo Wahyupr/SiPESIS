@@ -15,6 +15,12 @@ export function parseScore(raw: string): number | null | undefined {
 
 export const fmtNum = (n: number) => n.toLocaleString('id-ID', { maximumFractionDigits: 2 });
 
+/** Nilai yang masuk nilai akhir dan rapor: yang tertinggi dari nilai awal dan remedial. Di SQL: GREATEST(value, remedial). */
+export const usedScore = (value: number, remedial?: number | null) => Math.max(value, remedial ?? 0);
+
+/** Di bawah KKTP kolomnya? Kolom tanpa KKTP tidak punya batas. */
+export const isBelow = (score: number, kktp: number | null) => kktp != null && score < kktp;
+
 /** Isian sel beda dari nilai tersimpan? Aturannya sama dengan saveGrades; isian tidak sah dihitung berubah. */
 export const isChanged = (raw: string, saved: number | undefined) => parseScore(raw) !== (saved ?? null);
 

@@ -46,7 +46,8 @@ export async function loadRapor(q: PoolClient, classId: string, studentId: strin
       WHERE s.id IN (${SUBJECTS}) ORDER BY s.name`, [classId])).rows;
 
   const rows = (await q.query<Item & { subject_id: string; student_id: string }>(
-    `SELECT a.subject_id, g.student_id, a.name, a.kind::text AS kind, a.weight::float8 AS weight, g.value::float8 AS value
+    `SELECT a.subject_id, g.student_id, a.name, a.kind::text AS kind, a.weight::float8 AS weight,
+            GREATEST(g.value, g.remedial)::float8 AS value
        FROM assessments a JOIN grades g ON g.assessment_id = a.id
       WHERE a.class_id = $1 AND ($2::uuid IS NULL OR g.student_id = $2::uuid)
       ORDER BY a.created_at, a.name`, [classId, studentId])).rows;

@@ -11,12 +11,14 @@ type Result = 'idle' | 'busy' | 'ok' | 'done' | 'err';
 export const ResultContext = createContext<Result | null>(null);
 
 const DOWN = 'Server atau database sedang tidak bisa dihubungi. Isian Anda tidak hilang; coba lagi sebentar lagi. Bila tetap gagal, muat ulang halaman.';
+const EXPIRED = 'Sesi masuk Anda sudah berakhir. Isian Anda belum hilang: buka tab baru, masuk lagi, lalu kembali ke sini dan tekan tombolnya sekali lagi.';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const closeAll = (root: ParentNode) => root.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach((d) => d.close());
 
 /** Pesan gagal dari sebuah aksi server; '' bila berhasil. Pindah ke halaman lain dilempar lagi: Next yang menanganinya. */
 export function failure(e: unknown): string {
   const digest = (e as { digest?: unknown } | null)?.digest;
+  if (e instanceof Error && e.message === 'UNAUTHENTICATED') return EXPIRED; // dari middleware.ts
   if (typeof digest !== 'string' || !digest.startsWith('NEXT_')) {
     console.error(e);
     return DOWN; // koneksi putus atau galat server: tanpa ini halaman diganti error.tsx dan semua ketikan hilang
@@ -81,7 +83,7 @@ export function ActionForm({ action, children, ...rest }: Omit<React.ComponentPr
         if (form.current) closeAll(form.current); // dialog konfirmasi di dalam formulir ini
         const inline = !!form.current?.closest('dialog');
         // Di luar dialog, pesan dari server sudah ditampilkan Flash di halaman yang baru.
-        setError(inline || text === DOWN ? { text, inline } : undefined);
+        setError(inline || text === DOWN || text === EXPIRED ? { text, inline } : undefined);
         setResult('err');
         phase.current = 'idle';
         return;

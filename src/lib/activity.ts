@@ -13,6 +13,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'grade.assessment_deleted': 'menghapus penilaian',
   'grade.assessment_updated': 'mengubah penilaian',
   'grade.finalized': 'memfinalkan nilai',
+  'grade.remedial_saved': 'mengisi nilai remedial',
   'grade.saved': 'menyimpan nilai',
   'grade.unlock': 'membuka kunci nilai',
   'master.class_created': 'menambah kelas',

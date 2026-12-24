@@ -4,7 +4,7 @@ import { getSession } from '@/lib/auth/session';
 import { guardPage } from '@/lib/rbac/guard';
 import { can } from '@/lib/rbac/policy';
 import { isUuid } from '@/lib/action-runner';
-import { KIND_LABEL, fmtNum } from '@/lib/grades';
+import { KIND_LABEL, fmtNum, isBelow, usedScore } from '@/lib/grades';
 import { ActionForm } from '@/components/action-form';
 import { StatusMark } from '@/components/bubbles';
 import { Flash } from '@/components/flash';
@@ -12,7 +12,7 @@ import { Icon } from '@/components/icon';
 import { Modal } from '@/components/modal';
 import { PageHead } from '@/components/page-head';
 import { PendingButton } from '@/components/pending-button';
-import { createAssessment, deleteAssessment, finalizeGrades, saveGrades, unlockGrades, updateAssessment } from '../../actions';
+import { createAssessment, deleteAssessment, finalizeGrades, saveGrades, saveRemedials, unlockGrades, updateAssessment } from '../../actions';
 import { GradeSheet } from '../../grade-sheet';
 
 export default async function KelasMapelPage({ params, searchParams }: {
@@ -35,19 +35,22 @@ export default async function KelasMapelPage({ params, searchParams }: {
     const students = (await q.query<{ id: string; full_name: string }>(
       `SELECT s.id, s.full_name FROM class_members m JOIN students s ON s.id = m.student_id
         WHERE m.class_id = $1 ORDER BY s.full_name`, [classId])).rows;
-    const assessments = (await q.query<{ id: string; name: string; kind: string; weight: number; n: number }>(
-      `SELECT a.id, a.name, a.kind, a.weight::float8 AS weight,
+    const assessments = (await q.query<{ id: string; name: string; kind: string; weight: number; kktp: number | null; n: number }>(
+      `SELECT a.id, a.name, a.kind, a.weight::float8 AS weight, a.kktp::float8 AS kktp,
               (SELECT count(*)::int FROM grades g WHERE g.assessment_id = a.id) AS n
          FROM assessments a WHERE a.class_id = $1 AND a.subject_id = $2 ORDER BY a.created_at, a.name`,
       [classId, subjectId])).rows;
-    const grades = (await q.query<{ a: string; s: string; v: number }>(
-      `SELECT g.assessment_id AS a, g.student_id AS s, g.value::float8 AS v
+    const grades = (await q.query<{ a: string; s: string; v: number; r: number | null }>(
+      `SELECT g.assessment_id AS a, g.student_id AS s, g.value::float8 AS v, g.remedial::float8 AS r
          FROM grades g JOIN assessments a ON a.id = g.assessment_id WHERE a.class_id = $1 AND a.subject_id = $2`,
       [classId, subjectId])).rows;
     const final = (await q.query<{ at: Date; by: string | null }>(
       `SELECT f.finalized_at AS at, u.full_name AS by FROM grade_finalizations f LEFT JOIN users u ON u.id = f.finalized_by
         WHERE f.class_id = $1 AND f.subject_id = $2`, [classId, subjectId])).rows[0] ?? null;
-    return { ...head, students, assessments, grades: new Map(grades.map((g) => [`${g.a}:${g.s}`, g.v])), final };
+    return {
+      ...head, students, assessments, final, grades: new Map(grades.map((g) => [`${g.a}:${g.s}`, g.v])),
+      remedial: Object.fromEntries(grades.flatMap((g) => (g.r == null ? [] : [[`${g.a}:${g.s}`, g.r]]))) as Record<string, number>,
+    };
   });
   if (!d) notFound();
 
@@ -55,10 +58,18 @@ export default async function KelasMapelPage({ params, searchParams }: {
   const open = !d.final;
   const canWrite = open && can(ctx, 'grade:write', res);
   const canPlan = open && can(ctx, 'assessment_plan:write', res);
+  const canRemedial = open && can(ctx, 'remedial:manage', res);
   const canFinalize = open && can(ctx, 'grade:finalize', res);
   const canUnlock = !open && can(ctx, 'grade:unlock', res);
   const total = d.students.length * d.assessments.length;
   const empty = total - d.grades.size;
+  // Remedial: nilai awal di bawah KKTP, atau sudah punya nilai remedial (agar tetap bisa diubah setelah nilai awal/KKTP berganti).
+  const redo = new Map(d.assessments.flatMap((a) => d.students.flatMap((s) => {
+    const k = `${a.id}:${s.id}`, value = d.grades.get(k);
+    if (value == null || (!isBelow(value, a.kktp) && d.remedial[k] == null)) return [];
+    return [[k, { value, below: isBelow(usedScore(value, d.remedial[k]), a.kktp) }] as const];
+  })));
+  const below = [...redo.values()].filter((r) => r.below).length;
   const back = `/penilaian/${classId}/${subjectId}`;
   const ids = (<>
     <input type="hidden" name="classId" value={classId} />
@@ -81,8 +92,9 @@ export default async function KelasMapelPage({ params, searchParams }: {
               <div className="row">
                 <label className="field grow">Jenis<select name="kind" defaultValue="sumatif">{kinds}</select></label>
                 <label className="field">Bobot<input name="weight" type="number" min="0.01" max="100" step="0.01" defaultValue={1} required className="num" /></label>
+                <label className="field">KKTP<input name="kktp" type="number" min="0.01" max="100" step="0.01" defaultValue={d.assessments.at(-1)?.kktp ?? ''} className="num" /></label>
               </div>
-              <p className="hint">Bobot bersifat relatif, mis. 1 dan 2, atau 30 dan 70.</p>
+              <p className="hint">Bobot bersifat relatif, mis. 1 dan 2, atau 30 dan 70. KKTP adalah nilai minimal agar tuntas; kosongkan bila tidak dipakai.</p>
               <PendingButton pendingText="Menambah…">Tambah kolom</PendingButton>
             </ActionForm>
           </Modal>
@@ -91,13 +103,14 @@ export default async function KelasMapelPage({ params, searchParams }: {
       {d.assessments.length === 0 ? <p className="emptynote">Tambahkan kolom penilaian dulu, misalnya satu sumatif per materi. Nilainya diisi setelah itu.</p> : (
         <div className="scroll">
           <table className="table">
-            <thead><tr><th>Nama</th><th>Jenis</th><th>Bobot</th><th>Terisi</th><th></th></tr></thead>
+            <thead><tr><th>Nama</th><th>Jenis</th><th>Bobot</th><th>KKTP</th><th>Terisi</th><th></th></tr></thead>
             <tbody>
               {d.assessments.map((a) => (
                 <tr key={a.id}>
                   <td><strong>{a.name}</strong></td>
                   <td data-label="Jenis">{KIND_LABEL[a.kind] ?? a.kind}</td>
                   <td data-label="Bobot" className="mono">{fmtNum(a.weight)}</td>
+                  <td data-label="KKTP" className="mono">{a.kktp == null ? <span className="muted">—</span> : fmtNum(a.kktp)}</td>
                   <td data-label="Terisi" className="mono">{a.n}/{d.students.length}</td>
                   <td className="actions">
                     {canPlan && (
@@ -109,7 +122,9 @@ export default async function KelasMapelPage({ params, searchParams }: {
                           <div className="row">
                             <label className="field grow">Jenis<select key={a.kind} name="kind" defaultValue={a.kind}>{kinds}</select></label>
                             <label className="field">Bobot<input name="weight" type="number" min="0.01" max="100" step="0.01" defaultValue={a.weight} required className="num" /></label>
+                            <label className="field">KKTP<input name="kktp" type="number" min="0.01" max="100" step="0.01" defaultValue={a.kktp ?? ''} className="num" /></label>
                           </div>
+                          {d.assessments.length > 1 && <label className="check"><input type="checkbox" name="all" value="1" />Pakai KKTP ini untuk semua kolom</label>}
                           <PendingButton pendingText="Menyimpan…">Simpan</PendingButton>
                         </ActionForm>
                       </Modal>
@@ -135,7 +150,46 @@ export default async function KelasMapelPage({ params, searchParams }: {
   const sheet = d.assessments.length > 0 && (
     <ActionForm action={saveGrades} className="card" key="nilai">
       {ids}
-      <GradeSheet classId={classId} subjectId={subjectId} students={d.students} assessments={d.assessments} saved={Object.fromEntries(d.grades)} canWrite={canWrite} />
+      <GradeSheet classId={classId} subjectId={subjectId} students={d.students} assessments={d.assessments} saved={Object.fromEntries(d.grades)} remedial={d.remedial} canWrite={canWrite} />
+    </ActionForm>
+  );
+
+  const redoCols = d.assessments.filter((a) => d.students.some((s) => redo.has(`${a.id}:${s.id}`)));
+  const redoStudents = d.students.filter((s) => redoCols.some((a) => redo.has(`${a.id}:${s.id}`)));
+  const remedial = canRemedial && redo.size > 0 && (
+    <ActionForm action={saveRemedials} className="card" key="remedial">
+      {ids}
+      <h2>Remedial <span className="count">{redoStudents.length}</span></h2>
+      <p className="hint">Siswa yang nilainya di bawah KKTP. Nilai awal tetap tersimpan; yang masuk nilai akhir dan rapor adalah yang tertinggi dari keduanya. Bila sekolah membatasi nilai remedial, misalnya paling tinggi sebesar KKTP, tulis angka batas itu.</p>
+      <div className="scroll">
+        <table className="table grades">
+          <thead><tr><th>Nama siswa</th>{redoCols.map((a) => <th key={a.id}>{a.name}<small>{a.kktp == null ? 'tanpa KKTP' : `KKTP ${fmtNum(a.kktp)}`}</small></th>)}</tr></thead>
+          <tbody>
+            {redoStudents.map((s, i) => (
+              <tr key={s.id}>
+                <td><span className="no">{i + 1}</span>{s.full_name}</td>
+                {redoCols.map((a) => {
+                  const k = `${a.id}:${s.id}`, r = redo.get(k);
+                  return (
+                    <td key={a.id} data-label={a.name}>{r && (
+                      <span className="redo">
+                        <span className={r.below ? 'below' : undefined}>{fmtNum(r.value)}</span>
+                        <input name={`r:${k}`} inputMode="decimal" pattern="\s*\d{1,3}([.,]\d{1,2})?\s*" title="Angka 0–100, paling banyak 2 desimal" autoComplete="off"
+                               defaultValue={d.remedial[k] == null ? '' : fmtNum(d.remedial[k])} aria-label={`Nilai remedial ${a.name}, ${s.full_name}, nilai awal ${fmtNum(r.value)}`} />
+                      </span>
+                    )}</td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="savebar">
+        <PendingButton pendingText="Menyimpan…">Simpan remedial</PendingButton>
+        <span>{below > 0 ? `${below} nilai belum tuntas` : 'Semua sudah tuntas ✓'}</span>
+        <span className="hint">Kosongkan untuk menghapus nilai remedial.</span>
+      </div>
     </ActionForm>
   );
 
@@ -165,6 +219,7 @@ export default async function KelasMapelPage({ params, searchParams }: {
 
       {/* Belum ada kolom: kolomnya dulu. Sudah ada: yang dibuka guru setiap hari adalah lembar nilainya. */}
       {sheet || plan || <p className="emptynote">Belum ada kolom penilaian. Kolomnya dibuat oleh guru mapel.</p>}
+      {remedial}
       {sheet && plan}
 
       {canFinalize && total > 0 && (
@@ -175,6 +230,7 @@ export default async function KelasMapelPage({ params, searchParams }: {
             <>
               <label className="check"><input type="checkbox" name="confirm" value="1" required />
                 Nilai sudah saya periksa. Setelah final, hanya waka kurikulum yang bisa membuka kunci.</label>
+              {below > 0 && <p className="hint">Masih ada {below} nilai di bawah KKTP. Setelah final, nilai remedial tidak bisa ditambah lagi.</p>}
               <div><PendingButton pendingText="Memfinalkan…">Finalkan nilai</PendingButton></div>
             </>
           )}

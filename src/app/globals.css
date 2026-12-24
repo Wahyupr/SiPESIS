@@ -416,6 +416,7 @@ body:has(.modal[open]) .toast { opacity: 0; }
 .grades td:not(:first-child, .actions) { font-family: var(--mono); letter-spacing: -.04em; } .grades td input { width: 88px; min-height: 40px; padding: 0 10px; font-family: var(--mono); font-weight: 600; text-align: center; appearance: textfield; } .grades input::-webkit-inner-spin-button { appearance: none; }
 .no { display: inline-block; min-width: 30px; color: var(--print); font-size: 13px; font-weight: 600; }
 .grades input.changed { border-color: var(--ink); background: var(--mark-soft); } .grades input:user-invalid { border-color: var(--bad); background: var(--bad-soft); }
+.below { color: var(--bad); text-decoration: underline dotted; text-underline-offset: 4px; } .redo { display: flex; align-items: center; gap: 8px; margin-left: auto; } .redo > span { min-width: 5ch; text-align: right; } .grades td small { font-family: var(--sans); letter-spacing: 0; }
 .final-score { display: inline-block; font-size: 17px; font-weight: 700; animation: pop .45s var(--spring); } @keyframes pop { from { transform: scale(1.7); } }
 .extras td:last-child { width: 46%; } .extras textarea { min-width: 260px; font-family: var(--sans); letter-spacing: 0; }
 
@@ -509,7 +510,7 @@ html[data-vt='theme']::view-transition-old(root) { animation: none; } html[data-
   /* hanya tombol ikon: menempel di pojok kanan atas kartu */
   .table tr { position: relative; } .table td.actions:not(:has(> .btn:not(.iconic), > form > .btn:not(.trash))) { position: absolute; top: 10px; right: 8px; width: auto; padding: 0; } .table tr:has(> .actions :is(.iconic, .trash)) td:first-child { padding-right: 90px; }
   .ledger tr { display: grid; grid-template-columns: 1fr 1fr; column-gap: 26px; } .ledger td:first-child { grid-column: 1 / -1; } .ledger td { flex-wrap: nowrap; } .ledger td::before { text-align: left; } .table td.emptycell { display: block; text-align: center; font-weight: 500; }
-  .table td > :is(select, input:not([type='number'])) { width: 58%; } .extras td textarea { width: 100%; min-width: 0; } .grades td:first-child { position: static; } .audit-detail { text-align: left; }
+  .table td > :is(select, input:not([type='number'])) { width: 58%; } .extras td textarea { width: 100%; min-width: 0; } .grades td:first-child { position: static; } .grades td small { width: 100%; } .audit-detail { text-align: left; }
   .choices { grid-template-columns: 1fr; } .questions > li { flex-wrap: wrap; } .questions > li > div { flex-basis: calc(100% - 50px); } .questions > li > div ~ * { align-self: center; } .questions > li > div + * { margin-left: 44px; }
   .plan-row { grid-template-columns: auto 18px 1fr; } .plan-row > :is(.plan-sum, .btn) { grid-column: 1 / -1; } .yeararrow { width: 100%; height: 20px; transform: rotate(90deg); }
   .pickbar, .savebar { bottom: 8px; border-radius: 16px; } .pickbar .btn, .savebar .btn { flex: auto; } .savebar { padding: 8px; } .savebar .hint { display: none; } .savebar > span { width: 100%; order: -1; padding: 0 6px; text-align: center; }

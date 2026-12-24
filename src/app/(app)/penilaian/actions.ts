@@ -36,7 +36,21 @@ function plan(fd: FormData) {
   need(name.length >= 1 && name.length <= 80, 'Nama penilaian 1–80 karakter');
   need(kind in KIND_LABEL, 'Pilih jenis penilaian');
   need(weight != null && weight > 0, 'Bobot harus angka lebih dari 0 sampai 100');
-  return { name, kind, weight };
+  const kktp = parseScore(str(fd, 'kktp'));
+  need(kktp === null || (kktp !== undefined && kktp > 0), 'KKTP harus angka lebih dari 0 sampai 100, atau dikosongkan');
+  return { name, kind, weight, kktp };
+}
+
+/** Isian tabel bernama <awalan><assessmentId>:<studentId>; kosong = null. */
+function scores(fd: FormData, prefix: string) {
+  const cells = new Map<string, number | null>();
+  for (const [k, raw] of fd.entries()) {
+    if (!k.startsWith(prefix) || typeof raw !== 'string') continue;
+    const v = parseScore(raw);
+    need(v !== undefined, `Nilai "${raw.slice(0, 12)}" tidak valid. Isi angka 0–100, paling banyak 2 desimal.`);
+    cells.set(k.slice(prefix.length), v as number | null);
+  }
+  return cells;
 }
 
 export async function createAssessment(fd: FormData) {
@@ -46,9 +60,9 @@ export async function createAssessment(fd: FormData) {
     const id = await withTenant(ctx.schoolId, async (q) => {
       await lockOpen(q, classId, subjectId);
       return (await q.query<{ id: string }>(
-        `INSERT INTO assessments (school_id, class_id, subject_id, name, kind, weight, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-        [ctx.schoolId, classId, subjectId, p.name, p.kind, p.weight, ctx.userId])).rows[0].id;
+        `INSERT INTO assessments (school_id, class_id, subject_id, name, kind, weight, kktp, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [ctx.schoolId, classId, subjectId, p.name, p.kind, p.weight, p.kktp, ctx.userId])).rows[0].id;
     });
     await audit(ctx, 'grade.assessment_created', 'assessment', id, { classId, subjectId, ...p });
     return 'Kolom penilaian ditambahkan';
@@ -60,15 +74,17 @@ export async function updateAssessment(fd: FormData) {
     const { ctx, classId, subjectId } = await target(fd, 'assessment_plan:write');
     const id = uuid(fd, 'assessmentId');
     const p = plan(fd);
+    const all = str(fd, 'all') === '1';
     await withTenant(ctx.schoolId, async (q) => {
       await lockOpen(q, classId, subjectId);
       // class_id/subject_id ikut di WHERE: id penilaian kelas lain tidak bisa diubah lewat kelas yang diampu.
       const r = await q.query(
-        'UPDATE assessments SET name = $4, kind = $5, weight = $6 WHERE id = $1 AND class_id = $2 AND subject_id = $3',
-        [id, classId, subjectId, p.name, p.kind, p.weight]);
+        'UPDATE assessments SET name = $4, kind = $5, weight = $6, kktp = $7 WHERE id = $1 AND class_id = $2 AND subject_id = $3',
+        [id, classId, subjectId, p.name, p.kind, p.weight, p.kktp]);
       need(r.rowCount, 'Kolom penilaian tidak ditemukan');
+      if (all) await q.query('UPDATE assessments SET kktp = $3 WHERE class_id = $1 AND subject_id = $2', [classId, subjectId, p.kktp]);
     });
-    await audit(ctx, 'grade.assessment_updated', 'assessment', id, p);
+    await audit(ctx, 'grade.assessment_updated', 'assessment', id, { ...p, ...(all && { kktpSemuaKolom: true }) });
     return 'Kolom penilaian disimpan';
   });
 }
@@ -93,19 +109,13 @@ export async function deleteAssessment(fd: FormData) {
 export async function saveGrades(fd: FormData) {
   await runAction(fd, BASE, async () => {
     const { ctx, classId, subjectId } = await target(fd, 'grade:write');
-    const cells = new Map<string, number | null>();
-    for (const [k, raw] of fd.entries()) {
-      if (!k.startsWith('g:') || typeof raw !== 'string') continue;
-      const v = parseScore(raw);
-      need(v !== undefined, `Nilai "${raw.slice(0, 12)}" tidak valid. Isi angka 0–100, paling banyak 2 desimal.`);
-      cells.set(k.slice(2), v as number | null);
-    }
+    const cells = scores(fd, 'g:');
 
     const r = await withTenant(ctx.schoolId, async (q) => {
       await lockOpen(q, classId, subjectId);
       // Pasangan sah = penilaian kelas+mapel ini × anggota kelas. Sel lain (rekayasa/basi) diabaikan.
-      const known = (await q.query<{ a: string; s: string; v: number | null }>(
-        `SELECT a.id AS a, m.student_id AS s, g.value::float8 AS v
+      const known = (await q.query<{ a: string; s: string; v: number | null; redone: boolean }>(
+        `SELECT a.id AS a, m.student_id AS s, g.value::float8 AS v, g.remedial IS NOT NULL AS redone
            FROM assessments a JOIN class_members m ON m.class_id = a.class_id
            LEFT JOIN grades g ON g.assessment_id = a.id AND g.student_id = m.student_id
           WHERE a.class_id = $1 AND a.subject_id = $2`, [classId, subjectId])).rows;
@@ -116,6 +126,7 @@ export async function saveGrades(fd: FormData) {
         if (!cells.has(key)) continue;
         const v = cells.get(key)!;
         if (v === k.v) continue;
+        need(v !== null || !k.redone, 'Nilai yang sudah punya remedial tidak bisa dikosongkan. Kosongkan dulu nilai remedialnya.');
         if (v === null) { del.a.push(k.a); del.s.push(k.s); }
         else { up.a.push(k.a); up.s.push(k.s); up.v.push(v); }
       }
@@ -132,6 +143,36 @@ export async function saveGrades(fd: FormData) {
     if (r.changed + r.cleared === 0) return 'Tidak ada perubahan';
     await audit(ctx, 'grade.saved', 'class', classId, { subjectId, ...r });
     return `${r.changed + r.cleared} nilai disimpan`;
+  });
+}
+
+/** Simpan nilai remedial (sel r:<assessmentId>:<studentId>, kosong = hapus). Nilai awalnya tidak pernah diubah. */
+export async function saveRemedials(fd: FormData) {
+  await runAction(fd, BASE, async () => {
+    const { ctx, classId, subjectId } = await target(fd, 'remedial:manage');
+    const cells = scores(fd, 'r:');
+    const n = await withTenant(ctx.schoolId, async (q) => {
+      await lockOpen(q, classId, subjectId);
+      const known = (await q.query<{ a: string; s: string; r: number | null; below: boolean | null }>(
+        `SELECT a.id AS a, g.student_id AS s, g.remedial::float8 AS r, g.value < a.kktp AS below
+           FROM assessments a JOIN grades g ON g.assessment_id = a.id
+           JOIN class_members m ON m.class_id = a.class_id AND m.student_id = g.student_id
+          WHERE a.class_id = $1 AND a.subject_id = $2`, [classId, subjectId])).rows;
+      const up = { a: [] as string[], s: [] as string[], v: [] as (number | null)[] };
+      for (const k of known) {
+        const v = cells.get(`${k.a}:${k.s}`);
+        if (v === undefined || v === k.r) continue;
+        need(v === null || k.below, 'Nilai remedial hanya bisa diisi bila nilai awalnya di bawah KKTP. Kosongkan isian itu, atau muat ulang halaman.');
+        up.a.push(k.a); up.s.push(k.s); up.v.push(v);
+      }
+      if (up.a.length) await q.query(
+        `UPDATE grades g SET remedial = t.v, updated_by = $1 FROM unnest($2::uuid[], $3::uuid[], $4::numeric[]) AS t(a, s, v)
+          WHERE g.assessment_id = t.a AND g.student_id = t.s`, [ctx.userId, up.a, up.s, up.v]);
+      return up.a.length;
+    });
+    if (n === 0) return 'Tidak ada perubahan';
+    await audit(ctx, 'grade.remedial_saved', 'class', classId, { subjectId, changed: n });
+    return `${n} nilai remedial disimpan`;
   });
 }
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isChanged, matchScores, parseScore } from './grades.ts';
+import { isBelow, isChanged, matchScores, parseScore, usedScore } from './grades.ts';
 
 test('nilai sah: kosong, bulat, desimal koma/titik, batas 0 dan 100', () => {
   assert.equal(parseScore(''), null);
@@ -26,6 +26,20 @@ test('sel berubah dibanding nilai tersimpan (penanda "belum disimpan")', () => {
   assert.equal(isChanged('81', 80), true);
   assert.equal(isChanged('80', undefined), true); // baru diisi
   assert.equal(isChanged('105', undefined), true); // tidak sah tetap ditandai
+});
+
+test('remedial: yang dipakai nilai tertinggi, nilai awal tidak pernah turun', () => {
+  assert.equal(usedScore(60), 60);
+  assert.equal(usedScore(60, null), 60);
+  assert.equal(usedScore(60, 75), 75);
+  assert.equal(usedScore(60, 40), 60);
+  assert.equal(usedScore(0, 0), 0);
+});
+
+test('KKTP: tepat di batas sudah tuntas, kolom tanpa KKTP tidak punya batas', () => {
+  assert.equal(isBelow(74.99, 75), true);
+  assert.equal(isBelow(75, 75), false);
+  assert.equal(isBelow(0, null), false);
 });
 
 const file = (rows: [string, ...string[]][], cols = ['a1', 'a2']) => ({

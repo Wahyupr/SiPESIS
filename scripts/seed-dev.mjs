@@ -255,8 +255,8 @@ async function seedScenario() {
   const at = (...st) => stages.filter(([, s]) => st.includes(s)).map(([id]) => id);
 
   await c.query(
-    `INSERT INTO assessments (school_id,class_id,subject_id,name,kind,weight,created_by,created_at)
-     SELECT $1, k, t.s, t.n, t.kind::assessment_kind, t.w, ta.user_id, now() - interval '90 days' + t.i * interval '15 days'
+    `INSERT INTO assessments (school_id,class_id,subject_id,name,kind,weight,kktp,created_by,created_at)
+     SELECT $1, k, t.s, t.n, t.kind::assessment_kind, t.w, 75, ta.user_id, now() - interval '90 days' + t.i * interval '15 days'
        FROM unnest($2::uuid[]) k CROSS JOIN unnest($3::uuid[],$4::text[],$5::text[],$6::int[],$7::int[]) t(s,n,kind,w,i)
        LEFT JOIN teaching_assignments ta ON ta.class_id=k AND ta.subject_id=t.s
       WHERE NOT (k = ANY($8::uuid[]) AND t.kind='pas')`,

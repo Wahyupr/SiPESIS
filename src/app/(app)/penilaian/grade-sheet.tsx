@@ -5,7 +5,7 @@ import { failure } from '@/components/action-form';
 import { Dialog, Modal, openDialog } from '@/components/modal';
 import { PendingButton } from '@/components/pending-button';
 import { Toast } from '@/components/toast';
-import { KIND_LABEL, fmtNum, isChanged, matchScores, parseScore, type GradeFile } from '@/lib/grades';
+import { KIND_LABEL, fmtNum, isBelow, isChanged, matchScores, parseScore, usedScore, type GradeFile } from '@/lib/grades';
 import { summarize } from '@/lib/report';
 import { readGradeFile } from './actions';
 
@@ -13,11 +13,12 @@ import { readGradeFile } from './actions';
  * Tabel nilai yang hidup: progres terisi dan nilai akhir tiap siswa (rumus yang sama dengan rapor) dihitung ulang
  * setiap guru mengetik. Sel yang berubah ditandai, dan meninggalkan halaman diperingatkan sampai nilai disimpan.
  */
-export function GradeSheet({ classId, subjectId, students, assessments, saved, canWrite }: {
+export function GradeSheet({ classId, subjectId, students, assessments, saved, remedial, canWrite }: {
   classId: string; subjectId: string;
   students: { id: string; full_name: string }[];
-  assessments: { id: string; name: string; kind: string; weight: number }[];
+  assessments: { id: string; name: string; kind: string; weight: number; kktp: number | null }[];
   saved: Record<string, number>; // `${assessmentId}:${studentId}` -> nilai tersimpan
+  remedial: Record<string, number>; // kunci yang sama -> nilai remedial tersimpan
   canWrite: boolean;
 }) {
   const table = useRef<HTMLTableElement>(null);
@@ -50,6 +51,10 @@ export function GradeSheet({ classId, subjectId, students, assessments, saved, c
   const filled = keys.filter((k) => parseScore(raw(k)) != null).length;
   const changed = new Set(keys.filter((k) => isChanged(raw(k), saved[k])));
   const dirty = changed.size > 0;
+  /** Nilai yang dipakai: ketikan sekarang atau remedialnya. null = kosong atau tidak sah. */
+  const used = (k: string) => { const v = parseScore(raw(k)); return v == null ? null : usedScore(v, remedial[k]); };
+  const low = (k: string, kktp: number | null) => { const v = used(k); return v != null && isBelow(v, kktp); };
+  const below = assessments.flatMap((a) => students.filter((s) => low(`${a.id}:${s.id}`, a.kktp))).length;
 
   useEffect(() => {
     if (!dirty) return;
@@ -170,13 +175,14 @@ export function GradeSheet({ classId, subjectId, students, assessments, saved, c
           </div>
           <span>{filled} dari {total} nilai terisi</span>
           {filled === total && <span className="meter-done">Lengkap ✓</span>}
+          {below > 0 && <span className="below">{below} di bawah KKTP</span>}
         </div>
       )}
       <div className="scroll">
         <table ref={table} className="table grades">
           <thead><tr>
             <th>Nama siswa</th>
-            {assessments.map((a) => <th key={a.id}>{a.name}<small>{KIND_LABEL[a.kind] ?? a.kind} · bobot {fmtNum(a.weight)}</small></th>)}
+            {assessments.map((a) => <th key={a.id}>{a.name}<small>{KIND_LABEL[a.kind] ?? a.kind} · bobot {fmtNum(a.weight)}{a.kktp != null && <> · KKTP&nbsp;{fmtNum(a.kktp)}</>}</small></th>)}
             {assessments.length > 0 && <th>Nilai akhir<small>rata-rata berbobot</small></th>}
           </tr></thead>
           {/* Roda tetikus di atas isian angka yang aktif diam-diam mengubah nilainya: lepas fokusnya dulu. */}
@@ -186,20 +192,21 @@ export function GradeSheet({ classId, subjectId, students, assessments, saved, c
             )}
             {students.map((s, i) => {
               const score = summarize(assessments.flatMap((a) => {
-                const value = parseScore(raw(`${a.id}:${s.id}`));
+                const value = used(`${a.id}:${s.id}`);
                 return value == null ? [] : [{ ...a, value }];
               })).score;
               return (
                 <tr key={s.id}>
                   <td><span className="no">{i + 1}</span>{s.full_name}</td>
                   {assessments.map((a) => {
-                    const k = `${a.id}:${s.id}`, v = saved[k];
+                    const k = `${a.id}:${s.id}`, v = saved[k], fail = low(k, a.kktp);
                     return (
                       <td key={a.id} data-label={a.name}>
                         {canWrite
                           ? <input name={`g:${k}`} type="number" inputMode="decimal" min={0} max={100} step="0.01" defaultValue={v ?? ''}
-                                   className={changed.has(k) ? 'changed' : undefined} aria-label={`${a.name}, ${s.full_name}`} />
-                          : v == null ? <span className="muted">—</span> : fmtNum(v)}
+                                   className={`${changed.has(k) ? 'changed' : ''} ${fail ? 'below' : ''}`} aria-label={`${a.name}, ${s.full_name}${fail ? ', di bawah KKTP' : ''}`} />
+                          : v == null ? <span className="muted">—</span> : <span className={fail ? 'below' : undefined}>{fmtNum(v)}</span>}
+                        {remedial[k] != null && <small>remedial {fmtNum(remedial[k])}</small>}
                       </td>
                     );
                   })}

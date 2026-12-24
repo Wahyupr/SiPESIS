@@ -61,7 +61,7 @@ export async function loadDashboard(ctx: AuthzContext) {
     // Nilai akhir per siswa per mapel dihitung seperti summarize() di lib/report.ts (rata-rata berbobot, dibulatkan).
     const subjects = (await q.query<{ name: string; n: number; avg: number }>(
       `SELECT s.name, count(*)::int AS n, avg(f.score)::float8 AS avg
-         FROM (SELECT a.subject_id, round(sum(g.value * a.weight) / sum(a.weight)) AS score
+         FROM (SELECT a.subject_id, round(sum(GREATEST(g.value, g.remedial) * a.weight) / sum(a.weight)) AS score
                  FROM grades g JOIN assessments a ON a.id = g.assessment_id
                  JOIN classes c ON c.id = a.class_id JOIN academic_years y ON y.id = c.academic_year_id
                 WHERE y.is_active GROUP BY a.class_id, a.subject_id, g.student_id) f
